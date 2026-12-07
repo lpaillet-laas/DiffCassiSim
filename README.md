@@ -3,7 +3,7 @@ Code for paper _The Marginal Importance of Known Distortions and Alignment in CA
 
 ## Description
 
-This code contains all the code and information needed to reproduce the results presented in our paper _The Marginal Importance of Distortions and Alignment in CASSI systems_:
+This code contains all the code and information needed to reproduce the results presented in our paper _The Marginal Importance of Known Distortions and Alignment in CASSI systems_:
 - Our [fork](https://github.com/lpaillet-laas/DiffOptics) of dO, a differentiable ray-tracing framework specifically adapted for coded hypserspectral acquisition rendering
 - The four CASSI configurations used in the paper, described as .yml files
 - The reconstruction networks (DGSMP, MST, DAUHST, PADUT, RDLUF) adapted to our image sizes and systems' dispersion
