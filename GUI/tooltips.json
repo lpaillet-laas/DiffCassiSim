@@ -1,0 +1,40 @@
+{
+  "theta": "Rotation of the Optical Element (in °) around each axis (X, Y, Z). Will be applied from the Origin of the Optical Element.",
+  "origin": "Origin of the first surface of the Optical Element (in mm) along each axis (X, Y, Z). If Relative Positioning is enabled, the element is put at (middle point of last surface) + [x,y,z]. Otherwise, it is put in the World Reference Frame at [x,y,z].",
+  "shift": "Shift applied to the Optical Element (in mm) along each axis (X, Y, Z). The rotation is applied to the shift (e.g. the transformation = (origin) + (rotation) @ (shift).",
+  "d_sensor_elem": "Distance between last surface at x=y=0 and sensor (in mm). Becomes uneditable if fixed in Optical System setup.",
+  "film_size_elem": "Number of pixels on the detector (X, Y). Becomes uneditable if fixed in Optical System setup.",
+  "pixel_size_elem": "Pixel size (in mm). Pixels are considered square. Becomes uneditable if fixed in Optical System setup.",
+  "rotation_order": "Order in which the rotations around each axis are computed. Default is XYZ.",
+
+  "description": "Description of the element.",
+  "value": "Numerical value associated with this sub-detail (0-1000).",
+  "active": "Is this sub-detail currently active?",
+
+  "d_sensor": "Distance between last surface at x=y=0 and sensor (in mm). Enabling it will fix the value for all optical elements. Recommended to be enabled.",
+  "film_size": "Number of pixels on the detector (X, Y). Enabling it will fix the value for all optical elements.",
+  "pixel_size": "Pixel size (in mm). Pixels are considered square. Enabling it will fix the value for all optical elements.",
+  "relative": "Enable relative positioning mode. Otherwise, everything is located in the World Reference Frame.",
+  "R_last": "Radius of the detector.",
+  "device": "Compute device (CPU or CUDA GPU).",
+  "save_dir": "Working directory for data storage.",
+  "use_sellmeier": "Enable Sellmeier Law to compute deviation (more precise) when available. Otherwise, use Cauchy's Law.",
+
+  "d": "Distance (in mm) from last surface (or Origin if first surface).",
+  "R": "Radius of the surface (in mm).",
+  "is_square": "Enable if the surface is square. Otherwise, it is circular.",
+  "f": "Focal Distance of the lens (in mm).",
+
+  "r0" : "Radius of the lenslet (in mm).",
+  "c0" : "Position of the center of the lenslet along X,Y (in mm). Every ray outside of the lenslet will not be redirected.",
+
+  "c" : "Surface curvature (equals one over radius of curvature).",
+  "k" : "Conic coefficient.",
+  "ai" : "Aspheric parameters, vector or None. When None, the surface is spherical. The surface is defined as f(x,y,z) = g(x,y) + h(z), where h(z) = -z, and g(x,y) = c * r**2 / (1 + sqrt( 1 - (1+k) * r**2/R**2 )) + ai[0] * r**4 + ai[1] * r**6 + ...",
+
+  "J" : "The surface is defined as f(x,y,z) = g(x,y) + h(z). J is the degree of polynomial g(x,y).",
+  "ai_p" : "Coefficients of the polynomial g(x,y) = sum_{ij} a_{ij}x^iy^{j-i} such that ai[0] is the constant coef, ai[1] is for y, ai[2] is for x, ai[3] is for y^2, ai[4] is for xy, ai[5] is for x^2, ai[6] is for y^3, ai[7] is for y^2x, ai[8] is for yx^2, ai[9] is for x^3, ...",
+  "b" : "Coefficient b in h(z) = bz^2 - z",
+
+  "c_m" : "Elevation values of the mesh in each position."
+}

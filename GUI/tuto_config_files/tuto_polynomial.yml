@@ -1,0 +1,180 @@
+config:
+  R_last: 8.125
+  d_sensor:
+    enabled: true
+    values:
+    - 100.0
+  device: cpu
+  film_size:
+    enabled: true
+    values:
+    - 256
+    - 256
+  pixel_size:
+    enabled: true
+    values:
+    - 0.01
+  relative: false
+  save_dir: ''
+items:
+- d_sensor_elem: 100.0
+  film_size_elem:
+  - 256
+  - 256
+  name: Polynomial Object
+  origin:
+  - 0.0
+  - 0.0
+  - 0.0
+  pixel_size_elem: 0.01
+  rotation_order: XYZ
+  shift:
+  - 0.0
+  - 0.0
+  - 0.0
+  subdetails:
+  - id: 1
+    name: 'Default: air'
+    subtype: Material
+    type: 'Default: air'
+  - J: 1
+    R: 10.0
+    ai_p:
+    - 0.0
+    - 0.0
+    - 0.0
+    b: 0.0
+    d: 10.0
+    is_square: true
+    mask_path: ''
+    name: XYPolynomial
+    subtype: Surface
+    type: XYPolynomial
+    id: 2
+  - id: 3
+    name: 'Default: n-bk7'
+    subtype: Material
+    type: 'Default: n-bk7'
+  - J: 1
+    R: 10.0
+    ai_p:
+    - 0.0
+    - 0.0
+    - 0.5
+    b: 0.0
+    d: 10.0
+    is_square: false
+    mask_path: ''
+    name: XYPolynomial
+    subtype: Surface
+    type: XYPolynomial
+    id: 4
+  - id: 5
+    name: 'Default: n-sf10'
+    subtype: Material
+    type: 'Default: n-sf10'
+  - J: 1
+    R: 10.0
+    ai_p:
+    - 0.0
+    - 0.5
+    - 0.0
+    b: 0.0
+    d: 10.0
+    is_square: false
+    mask_path: ''
+    name: XYPolynomial
+    subtype: Surface
+    type: XYPolynomial
+    id: 6
+  - id: 7
+    name: 'Default: n-bk7'
+    subtype: Material
+    type: 'Default: n-bk7'
+  - J: 1
+    R: 10.0
+    ai_p:
+    - 10.0
+    - 0.0
+    - 0.0
+    b: 0.0
+    d: 10.0
+    is_square: false
+    mask_path: ''
+    name: XYPolynomial
+    subtype: Surface
+    type: XYPolynomial
+    id: 8
+  - id: 9
+    name: 'Default: n-sf10'
+    subtype: Material
+    type: 'Default: n-sf10'
+  - J: 1
+    R: 10.0
+    ai_p:
+    - 0.0
+    - 0.0
+    - 0.25
+    b: 0.1
+    d: 15.0
+    is_square: false
+    mask_path: ''
+    name: XYPolynomial
+    subtype: Surface
+    type: XYPolynomial
+    id: 10
+  - id: 11
+    name: 'Default: n-bk7'
+    subtype: Material
+    type: 'Default: n-bk7'
+  - J: 2
+    R: 10.0
+    ai_p:
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.5
+    - 0.5
+    - 0.5
+    b: 0.1
+    d: 10.0
+    is_square: false
+    mask_path: ''
+    name: XYPolynomial
+    subtype: Surface
+    type: XYPolynomial
+    id: 12
+  - id: 13
+    name: 'Default: n-sf10'
+    subtype: Material
+    type: 'Default: n-sf10'
+  - J: 3
+    R: 2.0
+    ai_p:
+    - 0.0
+    - 0.0
+    - 0.5
+    - 0.0
+    - 0.0
+    - 0.25
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.667
+    b: 0.1
+    d: 15.0
+    is_square: false
+    mask_path: ''
+    name: XYPolynomial
+    subtype: Surface
+    type: XYPolynomial
+    id: 14
+  - id: 15
+    name: 'Default: air'
+    subtype: Material
+    type: 'Default: air'
+  theta:
+  - 0.0
+  - 0.0
+  - 0.0
+  id: 1

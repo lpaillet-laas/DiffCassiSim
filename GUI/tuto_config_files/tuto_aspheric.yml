@@ -1,0 +1,90 @@
+config:
+  R_last: 8.125
+  d_sensor:
+    enabled: true
+    values:
+    - 100.0
+  device: cpu
+  film_size:
+    enabled: true
+    values:
+    - 256
+    - 256
+  pixel_size:
+    enabled: true
+    values:
+    - 0.1
+  relative: false
+  save_dir: ''
+items:
+- d_sensor_elem: 100.0
+  film_size_elem:
+  - 256
+  - 256
+  name: Aspherical Object
+  origin:
+  - 0.0
+  - 0.0
+  - 0.0
+  pixel_size_elem: 0.1
+  rotation_order: XYZ
+  shift:
+  - 0.0
+  - 0.0
+  - 0.0
+  subdetails:
+  - id: 1
+    name: 'Default: air'
+    subtype: Material
+    type: 'Default: air'
+  - R: 8.125
+    ai: []
+    c: 0.0299
+    d: 50.0
+    id: 2
+    is_square: false
+    k: 0.0
+    mask_path: ''
+    name: Aspheric
+    subtype: Surface
+    type: Aspheric
+  - id: 3
+    name: 'Default: n-bk7'
+    subtype: Material
+    type: 'Default: n-bk7'
+  - R: 8.125
+    ai: []
+    c: 0.0299
+    d: 5.0
+    id: 4
+    is_square: false
+    k: 19.0
+    mask_path: ''
+    name: Aspheric
+    subtype: Surface
+    type: Aspheric
+  - id: 5
+    name: 'Default: n-sf10'
+    subtype: Material
+    type: 'Default: n-sf10'
+  - R: 8.125
+    ai:
+    - 0.001
+    c: 0.0299
+    d: 5.0
+    is_square: false
+    k: 0.0
+    mask_path: ''
+    name: Aspheric
+    subtype: Surface
+    type: Aspheric
+    id: 6
+  - id: 7
+    name: 'Default: air'
+    subtype: Material
+    type: 'Default: air'
+  theta:
+  - 0.0
+  - 0.0
+  - 0.0
+  id: 1

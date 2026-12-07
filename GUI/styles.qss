@@ -1,0 +1,183 @@
+/* ===== GLOBAL BASE ===== */
+QWidget {
+    background-color: #fcfcfc; 
+    color: #1a1a1a; 
+    font-family: 'Segoe UI'; 
+    font-size: 10pt;
+}
+QMainWindow { background: #fcfcfc; }
+QScrollArea { background: transparent; border: none; }
+QScrollArea > QWidget > QWidget { background: transparent; }
+
+/* ===== SCROLLBARS ===== */
+QScrollBar:vertical { background: #f0f0f0; width: 8px; margin: 0px; border: none; }
+QScrollBar::handle:vertical { background: #ccc; min-height: 20px; border-radius: 4px; }
+QScrollBar::handle:vertical:hover { background: #bbb; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
+
+/* ===== SIDEBAR ===== */
+QListWidget#sidebar { 
+    background-color: #2c3e50; 
+    color: white; 
+    font-size: 14px; 
+    border: none; 
+    outline: 0; /* Remove focus rectangle */
+}
+QListWidget#sidebar::item { 
+    padding-left: 20px; 
+    border: none; 
+    height: 50px;
+}
+QListWidget#sidebar::item:selected { 
+    background-color: #3498db; 
+    color: white; 
+    font-weight: bold; 
+}
+QListWidget#sidebar::item:hover:!selected { 
+    background-color: #34495e; 
+}
+
+/* ===== LABELS ===== */
+QLabel#fieldLabel { color: #444; font-weight: 500; }
+QLabel#pageTitle { font-size: 24pt; font-weight: 600; color: #1a1a1a; }
+QLabel { color: #333; }
+
+/* ===== INPUTS ===== */
+QLineEdit, QSpinBox, QTextEdit, QComboBox {
+    background: #ffffff;
+    border: 1px solid #d0d0d0;
+    border-radius: 4px;
+    padding: 6px 8px;
+    selection-background-color: #3498db;
+    color: #1a1a1a;
+}
+QLineEdit:focus, QSpinBox:focus, QTextEdit:focus, QComboBox:focus {
+    border: 1px solid #3498db;
+    background: #fafafa;
+}
+QLineEdit[readonly="true"], QSpinBox[readonly="true"] {
+    background: #f5f5f5; color: #888; border: 1px solid #e0e0e0;
+}
+QCheckBox::indicator { width: 16px; height: 16px; border-radius: 3px; border: 1px solid #ccc; background: white; }
+QCheckBox::indicator:checked { 
+    background: #3498db; border: 1px solid #3498db; 
+    image: url(data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTIiIGhlaWdodD0iOSIgdmlld0JveD0iMCAwIDEyIDkiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PHBhdGggZD0iTTEwLjUgMUw0LjUgN0wyLjUgNSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48L3N2Zz4=); 
+}
+
+/* ===== OBSIDIAN TITLE EDITS ===== */
+QLineEdit#nameEdit, QLineEdit#subNameEdit {
+    background: transparent; border: none; padding: 4px 0px;
+    border-bottom: 2px solid transparent; color: #1a1a1a; font-weight: 500;
+}
+QLineEdit#nameEdit { font-size: 22pt; }
+QLineEdit#subNameEdit { font-size: 12pt; }
+QLineEdit#nameEdit:focus, QLineEdit#subNameEdit:focus {
+    border-bottom: 2px solid #3498db;
+    background: rgba(52, 152, 219, 0.05);
+}
+
+/* ===== CARDS ===== */
+QFrame#itemCard, QFrame#subItemCard, QFrame#profileCard {
+    background: #ffffff;
+    border: 1px solid #e8e8e8;
+    border-radius: 8px;
+}
+QFrame#itemCard:hover, QFrame#subItemCard:hover {
+    border-color: #3498db;
+    background: #fdfdfd;
+}
+
+/* ===== SEPARATORS ===== */
+QFrame#mainSep { background: #e8e8e8; border: none; max-height: 1px; min-height: 1px; }
+
+/* ===== BUTTON BAR ===== */
+QWidget#btnBar { background: #ffffff; border-top: 1px solid #e8e8e8; }
+
+/* ===== BUTTONS (Role Based) ===== */
+QPushButton[role="primary"] { 
+    background: #3498db; color: white; border: none; 
+    padding: 10px 24px; border-radius: 6px; font-weight: 600; font-size: 10pt; 
+}
+QPushButton[role="primary"]:hover { background: #2980b9; }
+QPushButton[role="primary"]:pressed { background: #1c6ea0; }
+QPushButton[role="primary"]:disabled { background: #aed6f1; }
+    
+QPushButton[role="secondary"] { 
+    background: #f0f0f0; color: #333; border: 1px solid #ddd; 
+    padding: 8px 20px; border-radius: 6px; font-weight: 500; 
+}
+QPushButton[role="secondary"]:hover { background: #e8e8e8; border-color: #ccc; }
+QPushButton[role="secondary"]:pressed { background: #ddd; }
+
+QPushButton[role="danger"] {
+    background-color: #e53935;
+    color: white;
+    border: 1px solid #c62828;
+    border-radius: 4px;
+    padding: 6px 12px;
+    font-weight: bold;
+}
+QPushButton[role="danger"]:hover { background-color: #ef5350; border-color: #ef5350; }
+QPushButton[role="danger"]:pressed { background-color: #c62828; }
+QPushButton[role="danger"]:disabled { background-color: #ef9a9a; border-color: #e57373; color: #fff; }
+
+
+/* ===== HOME PAGE BIG BUTTONS (Role Success) ===== */
+QPushButton[role="success"] {
+    background: #27ae60; color: white; border: none; 
+    padding: 14px 28px; border-radius: 8px; font-weight: 600; font-size: 13pt;
+}
+QPushButton[role="success"]:hover { background: #2ecc71; }
+QPushButton[role="success"]:pressed { background: #1e8a49; }
+
+/* ===== LIST PAGE "ADD NEW" BUTTON ===== */
+QPushButton[role="addItem"] {
+    background: #e8f5e9; border: 2px dashed #4caf50; color: #2e7d32; 
+    border-radius: 8px; padding: 12px; font-weight: 600; font-size: 11pt;
+}
+QPushButton[role="addItem"]:hover { background: #c8e6c9; border-color: #388e3c; }
+
+/* Global parameters */
+QGroupBox {
+    background: #fafafa;
+    border: 1px solid #e8e8e8;
+    border-radius: 8px;
+    margin-top: 12px; /* Space for title */
+    padding-top: 10px;
+    font-weight: bold;
+    color: #333;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 15px;
+    padding: 0 5px;
+    color: #444;
+}
+
+QDoubleSpinBox, QComboBox {
+    background: #ffffff;
+    border: 1px solid #d0d0d0;
+    border-radius: 4px;
+    padding: 6px 8px;
+    selection-background-color: #3498db;
+    color: #1a1a1a;
+}
+QDoubleSpinBox:focus, QComboBox:focus {
+    border: 1px solid #3498db;
+    background: #fafafa;
+}
+QComboBox::drop-down { border: none; width: 20px; }
+QComboBox::down-arrow { image: url(data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTIiIGhlaWdodD0iNyIgdmlld0JveD0iMCAwIDEyIDciIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PHBhdGggZD0iTTYgN0wyIDMsMTAgMiIgc3Ryb2tlPSIjNjY2IiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPg==); }
+
+
+
+
+/* Disabled / Locked SpinBoxes */
+QSpinBox:disabled, QDoubleSpinBox:disabled,
+QSpinBox[readonly="true"], QDoubleSpinBox[readonly="true"] {
+    background-color: #f0f0f0;      /* Light Grey Background */
+    color: #999999;                 /* Grey Text */
+    border: 1px solid #d0d0d0;
+    padding: 4px;
+}
+

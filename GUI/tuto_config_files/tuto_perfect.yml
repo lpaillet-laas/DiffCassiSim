@@ -1,0 +1,57 @@
+config:
+  R_last: 8.125
+  d_sensor:
+    enabled: true
+    values:
+    - 100.0
+  device: cpu
+  film_size:
+    enabled: true
+    values:
+    - 256
+    - 256
+  pixel_size:
+    enabled: true
+    values:
+    - 0.1
+  relative: false
+  save_dir: ''
+items:
+- d_sensor_elem: 100.0
+  film_size_elem:
+  - 256
+  - 256
+  name: Perfect Lens
+  origin:
+  - 0.0
+  - 0.0
+  - 0.0
+  pixel_size_elem: 0.1
+  rotation_order: XYZ
+  shift:
+  - 0.0
+  - 0.0
+  - 0.0
+  subdetails:
+  - id: 1
+    name: 'Default: air'
+    subtype: Material
+    type: 'Default: air'
+  - R: 8.125
+    d: 50.0
+    f: 50.0
+    id: 2
+    is_square: false
+    mask_path: ''
+    name: ThinLens
+    subtype: Surface
+    type: ThinLens
+  - id: 3
+    name: 'Default: air'
+    subtype: Material
+    type: 'Default: air'
+  theta:
+  - 0.0
+  - 0.0
+  - 0.0
+  id: 1
