@@ -60,6 +60,7 @@ class Screen(Endpoint):
         ray_in = self.to_object.transform_ray(ray)
         t = - ray_in.o[..., 2] / (1e-10 + ray_in.d[..., 2]) # (TODO: potential NaN grad)
         local = ray_in(t)
+        #print("Ray_in: ", ray_in.o)
 
         # Is intersection within ray segment and rectangle?
         valid = (
@@ -68,7 +69,8 @@ class Screen(Endpoint):
             (torch.abs(local[..., 0] - self.texture_shift[0]) <= self.halfsize[0]) &
             (torch.abs(local[..., 1] - self.texture_shift[1]) <= self.halfsize[1])
         )
-        
+        #print("Local: ", local)
+
         # UV coordinate
         uv = (local[..., 0:2] + self.halfsize - self.texture_shift) / self.size
 

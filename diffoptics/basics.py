@@ -1,6 +1,9 @@
 from enum import Enum
 import torch
 import numpy as np
+from glass_catalog_process import create_mega_catalog
+from opticalglass.glassfactory import create_glass
+import opticalglass.util as og_util
 
 
 class PrettyPrinter():
@@ -181,14 +184,14 @@ class Material(PrettyPrinter):
 
     where the two constants A and B can be computed from nD (index at 589.3 nm) and V (abbe number). 
     """
-    def __init__(self, name=None):
+    def __init__(self, name=None, catalogs = None, use_sellmeier = False):
         self.name = 'vacuum' if name is None else name.lower()
 
         # This table is hard-coded. TODO: Import glass libraries from Zemax.
         self.MATERIAL_TABLE = { # [nD, Abbe number]
             "vacuum":     [1.,       np.inf],
             "air":        [1.000293, np.inf],
-            #"air":        [1., np.inf],
+            # "air":        [1., np.inf],
             "occluder":   [1.,       np.inf],
             "f2":         [1.620,    36.37, 1.34533359, 0.209073176, 0.937357162, 0.00997743871, 0.0470450767, 111.886764],
             "f15":        [1.60570,  37.831],
@@ -213,6 +216,7 @@ class Material(PrettyPrinter):
             "sf5":        [1.67270,  32.21, 1.46141885,0.247713019,0.949995832,0.0111826126,0.0508594669,112.041888],
             "sf6":        [1.80518,  25.43, 1.72448482,0.390104889,1.04572858,0.0134871947,0.0569318095,118.557185],
             "sf18":       [1.72150,  29.245],
+            "sf10":       [1.72825, 28.41, 1.616259770, 0.259229334, 1.077623170, 0.012753456, 0.0581983954, 116.60768000],
 
             # HIKARI.AGF
             "baf10":      [1.67,     47.05],
@@ -245,12 +249,55 @@ class Material(PrettyPrinter):
             "h-zlaf50e": [1.804000, 46.574487, 1.22239213, 0.952859931, 1.37994067, 0.00445444481, 0.0229973985, 99.1991267],
             "h-zf52": [1.846660, 23.784497, 0.409982615, 2.37517176, 1.83913582, 0.0621421199, 185.055134, 0.0136093459],
             "noa61": [1.559744, 42.435209, 2.363906250, 0.02549313400, -0.000003499330000, 0., -0.0005802350000, 0.00000004454040000],
+            # "h-zk9b": [1.620410, 60.34],
+            "h-zf13gt": [1.78472, 25.72],
+            "h-lak4l": [1.64000, 60.20, 0.402312889, 1.24575177, 1.28904431, -0.00267679247, 0.0131716110, 93.3654804],
+            "zf7": [1.80627, 25.37],
+            "h-lak52": [1.72916, 54.68],
+            "h-zf62": [1.92286, 20.88],
+            "h-zlaf90": [2.000690, 25.43],
+            "h-zk10l" : [1.622800, 56.91],
+            "zf4" : [1.72825, 28.32],
+        
         }
+        
+        if catalogs is not None:
+            catalogs = [cat.lower().capitalize() if cat.lower() != 'cdgm' else cat.upper() for cat in catalogs]
+            
+            for cat in catalogs:
+                try:
+                    glass = create_glass(name, cat)
+                    found = True
+                except:
+                    found = False
+            if found:            
+                nd, nF, nC = glass.rindex('d'), glass.rindex('F'), glass.rindex('C')
+                vd, _ = og_util.calc_glass_constants(nd, nF, nC)
+                
+                sellmeier_coefs = glass.coefs
+                if glass.catalog.name == 'CDGM':
+                    sellmeier_coefs[[1, 2]] = sellmeier_coefs[[2, 1]]  # Swap coefficients for CDGM
+                    sellmeier_coefs[[2, 4]] = sellmeier_coefs[[4, 2]]  # Swap coefficients for CDGM
+                    sellmeier_coefs[[3, 4]] = sellmeier_coefs[[4, 3]]  # Swap coefficients for CDGM
+                
+                self.MATERIAL_TABLE[name.lower()] = [nd, vd] + list(sellmeier_coefs)
+            
+            # glass_catalog = create_mega_catalog(catalogs)
+            # for i in range(len(glass_catalog)):
+            #     name = glass_catalog.index[i]
+                
+            #     nd = glass_catalog.loc[name, 'nd']
+            #     vd = glass_catalog.loc[name, 'vd']
+            #     sellmeier_coefs = glass_catalog.loc[name, 'Sellmeier Coefficients']
+            #     # Add to former catalog
+            #     self.MATERIAL_TABLE[name.lower()] = [nd, vd] + list(sellmeier_coefs)
+        
         self.A, self.B = self._lookup_material()
+        self.use_sellmeier = use_sellmeier and (len(self.MATERIAL_TABLE.get(self.name, [])) >= 8)
 
     def ior(self, wavelength):
         """Computes index of refraction of a given wavelength (in [nm])"""
-        if (self.name in ['air', 'vacuum', 'occluder', 'baf10', 'sk1', 'sk16', 'ssk4', 'b270', 'polycarb', 'other']) or len(self.MATERIAL_TABLE[self.name]) < 8:    
+        if (self.name in ['air', 'vacuum', 'occluder', 'baf10', 'sk1', 'sk16', 'ssk4', 'b270', 'polycarb', 'other']) or len(self.MATERIAL_TABLE[self.name]) < 8 or not self.use_sellmeier:#8:    
             return self.A + self.B / wavelength**2
         else:
             #return self.A + self.B / wavelength**2
@@ -259,6 +306,10 @@ class Material(PrettyPrinter):
     def sellmeier(self, wavelength):
         """Computes the refractive index using the Sellmeier equation. Use a given wavelength [in nm]"""
         wav = wavelength/1000.0 # convert to microns
+
+        if not torch.is_tensor(wav):
+            wav = torch.tensor(wav)
+
         return torch.sqrt(1 + self.B1 * wav**2 / (wav**2 - self.C1) +
                        self.B2 * wav**2 / (wav**2 - self.C2) +
                        self.B3 * wav**2 / (wav**2 - self.C3))
@@ -277,7 +328,7 @@ class Material(PrettyPrinter):
             n, V = out[:2]
             self.n = n
             self.V = V
-            if len(out) > 2:
+            if len(out) >= 8:
                 self.B1, self.B2, self.B3, self.C1, self.C2, self.C3 = out[2:]
         elif out is None:
             # try parsing input as a n/V pair

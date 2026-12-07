@@ -174,13 +174,15 @@ if __name__ == '__main__':
     # - 'optimize_psf_zemax': Manually optimize the distance of the sensor and the angle of the system to match Zemax system.
     # - 'compare_psf_zemax': Compare the PSF of the system with Zemax.
 
-    usecase = 'render'
+    usecase = 'render_mapping'
 
 
     oversample = 1
     x_center_second_surface_prism = d_prism_length*np.sin(angle_prism_y*np.pi/180).item()
     d_last_surface_distance = 2*d_F + (rotation_matrix_x @ rotation_matrix_y @ torch.tensor([0., 0., d_prism_length]))[-1] + shift_prism[-1]
     origin_last_surface = torch.tensor([0., 0., 2*d_F]) + rotation_matrix_y @ torch.tensor([0., 0., d_prism_length]) + shift_prism
+
+    print("Origin last surface: ", origin_last_surface)
 
     x_center_end_lens = origin_last_surface[0].item() + (d_F + doublet_length + d_shift_value_x)*np.sin(d_tilt_angle_final_y*np.pi/180).item()
     d_lens_surface = 2*d_F + d_prism_length*np.cos(angle_prism_y*np.pi/180).item() + (d_F + doublet_length + d_shift_value_x)*np.cos(d_tilt_angle_final_y*np.pi/180).item()
@@ -239,6 +241,9 @@ if __name__ == '__main__':
         """
         Render the acquisition and then use the mapping to create the 3D estimation.
         """
+        plt.rcParams['text.usetex'] = True
+        plt.rcParams['font.family'] = 'serif'
+
         wavelengths = torch.linspace(450, 650, 28).float()
         nb_rays = 1
 
@@ -251,10 +256,178 @@ if __name__ == '__main__':
 
         texture = torch.from_numpy(texture).float().to(device)
 
-        save_dir="/home/lpaillet/Documents/Codes/article-distorsions-dont-matter/images/"
+        mask = torch.from_numpy(np.random.choice([0., 1.], size=(512, 512), p=[0.5, 0.5]).astype(np.float32)).float().to(device)
+        texture = texture*mask[:,:,None]
+
+        img = texture/texture.max()        
+        
+        factor = torch.ones_like(img)
+        factor = factor * mask.unsqueeze(-1)
+        
+        #cassi_system.mask = mask
+
+        mapping_cube = lens_group.get_mapping_scene_detector(wavelengths, shape_scene = [512, 512]).int()
+
+        # acq = lens_group.render(wavelengths=wavelengths, nb_rays=nb_rays, z0=None,
+        #                 texture=img, numerical_aperture=0.05, plot=False).squeeze(0) #28 * 2
+        
+        big_pos, big_mask = lens_group.save_pos_render(texture = torch.ones_like(img), nb_rays = nb_rays, wavelengths = wavelengths, z0 = None, numerical_aperture = 0.05)
+
+        acq = lens_group.render_based_on_saved_pos(big_uv = big_pos, big_mask = big_mask, texture = img, nb_rays=nb_rays, wavelengths = wavelengths,
+                                  z0=None).squeeze(0)
+        
+        # factor = lens_group.render(wavelengths=wavelengths, nb_rays=nb_rays, z0=None,
+        #                 texture=factor, numerical_aperture=0.05, plot=False).squeeze(0) + 1e-8
+        factor = lens_group.render_based_on_saved_pos(big_uv = big_pos, big_mask = big_mask, texture = factor, nb_rays=nb_rays, wavelengths = wavelengths,
+                                  z0=None).squeeze(0) + 1e-8
+        factor = factor.permute(2, 0, 1).unsqueeze(0)
+        factor = factor.sum(1).flip(1).squeeze()
+
+
+        
+        acq = acq.permute(2, 0, 1)
+        image_post_acq = acq.unsqueeze(0)
+        acq = image_post_acq.sum(1).flip(1) / factor
+
+        print("Acq shape: ", acq.shape)
+        
+        
+        mapping_cube = mapping_cube.permute(2,0,1,3)
+        mapping_cube[:, :, :, 0] = image_post_acq.shape[2] -1  - mapping_cube[:, :, :, 0]
+        #mapping_cube[:, :, :, 1] = image.shape[3] -1  - mapping_cube[:, :, :, 1]
+
+        bs, nC, h, w = image_post_acq.shape
+
+        fake_output = torch.zeros(mapping_cube.shape[:-1]).unsqueeze(0).repeat(bs, 1, 1, 1).float()
+
+        row_indices = mapping_cube[..., 0]
+        col_indices = mapping_cube[..., 1]
+
+        for b in range(bs):
+            for i in range(nC):
+                fake_output[b, i] = acq[b, row_indices[i], col_indices[i]].rot90(2, (0, 1)).flip(0)
+
+        mapped_acq = fake_output.clone()
+
+        print("Img shape: ", img.shape)
+        print("Mapped acq shape: ", mapped_acq.shape)  
+
+        mapped_acq = mapped_acq.squeeze(0).permute(1, 2, 0)  #/ 28 # need to divide by 28 if no factor
+        print("Mapped acq shape: ", mapped_acq.shape)
+        
+
+        def recover_acq_from_mapping(mask, nb_line, nb_col, nb_w, disp, mapped_acq):
+
+            mapped_acq2 = mapped_acq #* mask.unsqueeze(-1) # need to uncomment if no factor
+            # fake_acq = lens_group.render(wavelengths=wavelengths, nb_rays=nb_rays, z0=None,
+            #             texture=mapped_acq2, numerical_aperture=0.05, plot=False).squeeze(0)
+
+            fake_acq = lens_group.render_based_on_saved_pos(big_uv = big_pos, big_mask = big_mask, texture = mapped_acq2, nb_rays=nb_rays, wavelengths = wavelengths,
+                                  z0=None).squeeze(0)
+
+            fake_acq = fake_acq.permute(2, 0, 1).unsqueeze(0)
+            fake_acq = fake_acq.sum(1).flip(1).squeeze()
+
+            factor = torch.ones((nb_line, nb_col, nb_w))
+            factor = factor #* mask.unsqueeze(-1)
+
+            # factor = lens_group.render(wavelengths=wavelengths, nb_rays=nb_rays, z0=None,
+            #             texture=factor, numerical_aperture=0.05, plot=False).squeeze(0) + 1e-8
+            factor = lens_group.render_based_on_saved_pos(big_uv = big_pos, big_mask = big_mask, texture = factor, nb_rays=nb_rays, wavelengths = wavelengths,
+                                  z0=None).squeeze(0) + 1e-8
+            
+            factor = factor.permute(2, 0, 1).unsqueeze(0)
+            factor = factor.sum(1).flip(1).squeeze()
+
+            fake_acq = fake_acq / (factor)
+        
+            return fake_acq
+
+        fake_acq = recover_acq_from_mapping(mask, 512, 512, 28, 2, mapped_acq).squeeze()
+
+        acq = acq.squeeze()
+
+        fake_acq = torch.where((torch.abs(acq) < 1e-7), acq, fake_acq).squeeze()
+
+        
+
+        #mapped_acq = mapped_acq.permute(0, 2, 3, 1).cpu()
+
+        print("Img shape: ", img.shape)
+        print("Mapped acq shape: ", mapped_acq.shape)
+        print("Diff cube mean: ", torch.abs(img - mapped_acq).mean())
+        print("Diff cube median: ", torch.abs(img - mapped_acq).median())
+        print("Relative diff cube mean: ", (torch.abs(img - mapped_acq)/(img+1e-8)).mean())
+        print("Relative diff cube median: ", (torch.abs(img - mapped_acq)/(img+1e-8)).median()) 
+        
+        print("Value at pos fake acq: ", fake_acq[280, 350])
+        print("Value at pos acq: ", acq[280, 350])
+        print("Mean diff acq: ", torch.abs(acq - fake_acq).mean())
+        print("Median diff acq: ", torch.abs(acq - fake_acq).median())
+        print("Max diff acq: ", torch.abs(acq - fake_acq).max())
+        print("Mean relative diff acq: ", (torch.abs(acq - fake_acq)/(acq+1e-8)).mean())
+        print("Median relative diff acq: ", (torch.abs(acq - fake_acq)/(acq+1e-8)).median())
+
+        fig, ax = plt.subplots(2,4, figsize=(15,5))
+        ax[0,0].imshow(img[..., 14])
+        ax[0,0].set_title("Original image")
+        ax[0,1].imshow(acq, vmin = acq.min(), vmax = acq.max())
+        ax[0,1].set_title("Acquisition")
+        ax[0,2].imshow(mapped_acq[..., 14])
+        ax[0,2].set_title("Mapped acquisition")
+        ax[0,3].imshow((img - mapped_acq)[..., 14])
+        ax[0,3].set_title("Difference cube")
+        ax[1, 0].imshow(factor)
+        ax[1, 0].set_title("Factor divide")
+        ax[1, 1].imshow(fake_acq)
+        ax[1, 1].set_title("Fake acquisition from mapped")
+        ax[1, 3].imshow(torch.abs(acq - fake_acq))
+        ax[1, 3].set_title("Difference acquisition")
+        ax[1, 2].imshow(torch.abs(acq - fake_acq)/(acq+1e-8))
+        ax[1, 2].set_title("Relative difference acquisition")
+        plt.show()
+
+        save_dir="/home/lpaillet/Documents/paillet_phd_manuscript/chapitre5/Images_chapitre_5/mapping_map/"
 
         plt.figure()
-        plt.imshow(torch.load("mask.pt"), cmap='gray')
+        plt.imshow(fake_acq, cmap='gray', vmin = acq.min(), vmax = acq.max())
+        plt.axis('off')
+        plt.subplots_adjust(top = 1, bottom = 0, right = 1, left = 0, 
+            hspace = 0, wspace = 0)
+        plt.margins(0,0)
+        plt.gca().xaxis.set_major_locator(plt.NullLocator())
+        plt.gca().yaxis.set_major_locator(plt.NullLocator())
+        plt.colorbar()
+        plt.savefig(save_dir + 'fake_acq.svg', format='svg', bbox_inches = 'tight', pad_inches = 0)
+
+        plt.figure()
+        plt.imshow(torch.abs(acq - fake_acq))
+        plt.axis('off')
+        plt.subplots_adjust(top = 1, bottom = 0, right = 1, left = 0, 
+            hspace = 0, wspace = 0)
+        plt.margins(0,0)
+        plt.gca().xaxis.set_major_locator(plt.NullLocator())
+        plt.gca().yaxis.set_major_locator(plt.NullLocator())
+        plt.colorbar()
+        plt.savefig(save_dir + 'diff_acq_fake_viridis.svg', format='svg', bbox_inches = 'tight', pad_inches = 0)
+
+        plt.figure()
+        plt.imshow(acq, cmap='gray')
+        plt.axis('off')
+        plt.subplots_adjust(top = 1, bottom = 0, right = 1, left = 0, 
+            hspace = 0, wspace = 0)
+        plt.margins(0,0)
+        plt.gca().xaxis.set_major_locator(plt.NullLocator())
+        plt.gca().yaxis.set_major_locator(plt.NullLocator())
+        plt.colorbar()
+        plt.savefig(save_dir + 'acq.svg', format='svg', bbox_inches = 'tight', pad_inches = 0)
+
+
+
+        
+
+        plt.figure()
+        plt.imshow(mask, cmap='gray')
         plt.axis('off')
         plt.subplots_adjust(top = 1, bottom = 0, right = 1, left = 0, 
             hspace = 0, wspace = 0)
@@ -316,22 +489,25 @@ if __name__ == '__main__':
 
 
 
-        z0 = torch.tensor([lens_group.system[-1].d_sensor*torch.cos(lens_group.system[-1].theta_y*np.pi/180) + lens_group.system[-1].origin[-1] + lens_group.system[-1].shift[-1]]).item()
+        """ z0 = torch.tensor([lens_group.system[-1].d_sensor*torch.cos(lens_group.system[-1].theta_y*np.pi/180) + lens_group.system[-1].origin[-1] + lens_group.system[-1].shift[-1]]).item()
+        z0 = None
         
-        #mapping_cube = lens_group.get_mapping_scene_detector(wavelengths, shape_scene = [512, 512]).int()
-        mapping_cube = torch.load('mapping_cube_singlemis.pt', map_location='cpu').int()
+        if z0 is not None:
+            mapping_cube = lens_group.get_mapping_scene_detector(wavelengths, shape_scene = [512, 512]).int()
+        #mapping_cube = torch.load('mapping_cube_singlemis.pt', map_location='cpu').int()
         
-        #image = lens_group.render(wavelengths=wavelengths, nb_rays=nb_rays, z0=z0,
-        #                texture=texture, numerical_aperture=0.05, plot=False)
-        image = torch.load('render_saved_pos_singlemis.pt', map_location='cpu')
+        image = lens_group.render(wavelengths=wavelengths, nb_rays=nb_rays, z0=z0,
+                        texture=texture, numerical_aperture=0.05, plot=False)
+        #image = torch.load('render_saved_pos_singlemis.pt', map_location='cpu')
         
         image = image.permute(2, 0, 1)
         image = image.unsqueeze(0)
 
         acq = image.sum(1).flip(1)
 
-        mapping_cube = mapping_cube.permute(2,0,1,3)
-        mapping_cube[:, :, :, 0] = image.shape[2] -1  - mapping_cube[:, :, :, 0]
+        if z0 is not None:
+            mapping_cube = mapping_cube.permute(2,0,1,3)
+            mapping_cube[:, :, :, 0] = image.shape[2] -1  - mapping_cube[:, :, :, 0]
         #mapping_cube[:, :, :, 1] = image.shape[3] -1  - mapping_cube[:, :, :, 1]
 
         bs, nC, h, w = image.shape
@@ -346,14 +522,14 @@ if __name__ == '__main__':
                 fake_output[b, i] = acq[b, row_indices[i], col_indices[i]].rot90(2, (0, 1)).flip(0)
             
         fig, axes = plt.subplots(nC//4, 4, figsize=(15, 5))
-
+        acq = acq.squeeze()
         # Plot each slice of new_cube in a separate subplot
         for i in range(nC):
             axes[i//4, i%4].imshow(fake_output[0, i,:,:])
-            axes[i//4, i%4].set_title(f'Slice {i}')
+            axes[i//4, i%4].set_title(f'Slice {i}') """
 
         plt.figure()
-        plt.imshow(acq[0], cmap='gray')
+        plt.imshow(acq, cmap='gray')
         plt.axis('off')
         plt.subplots_adjust(top = 1, bottom = 0, right = 1, left = 0, 
             hspace = 0, wspace = 0)
@@ -401,6 +577,36 @@ if __name__ == '__main__':
         plt.gca().xaxis.set_major_locator(plt.NullLocator())
         plt.gca().yaxis.set_major_locator(plt.NullLocator())
         plt.savefig(save_dir + 'mapping4_overview.svg', format='svg', bbox_inches = 'tight', pad_inches = 0)
+
+        plt.figure()
+        plt.imshow(fake_output[0, -1,:,:], cmap = 'Reds')
+        plt.axis('off')
+        plt.subplots_adjust(top = 1, bottom = 0, right = 1, left = 0, 
+            hspace = 0, wspace = 0)
+        plt.margins(0,0)
+        plt.gca().xaxis.set_major_locator(plt.NullLocator())
+        plt.gca().yaxis.set_major_locator(plt.NullLocator())
+        plt.savefig(save_dir + 'mapping5_overview.svg', format='svg', bbox_inches = 'tight', pad_inches = 0)
+
+        plt.figure()
+        plt.imshow(fake_output[0, 0,:,:], cmap = 'Reds')
+        plt.axis('off')
+        plt.subplots_adjust(top = 1, bottom = 0, right = 1, left = 0, 
+            hspace = 0, wspace = 0)
+        plt.margins(0,0)
+        plt.gca().xaxis.set_major_locator(plt.NullLocator())
+        plt.gca().yaxis.set_major_locator(plt.NullLocator())
+        plt.savefig(save_dir + 'mapping5_overview.svg', format='svg', bbox_inches = 'tight', pad_inches = 0)
+
+        plt.figure()
+        plt.imshow(fake_output[0, 14,:,:], cmap = 'Reds')
+        plt.axis('off')
+        plt.subplots_adjust(top = 1, bottom = 0, right = 1, left = 0, 
+            hspace = 0, wspace = 0)
+        plt.margins(0,0)
+        plt.gca().xaxis.set_major_locator(plt.NullLocator())
+        plt.gca().yaxis.set_major_locator(plt.NullLocator())
+        plt.savefig(save_dir + 'mapping5_overview.svg', format='svg', bbox_inches = 'tight', pad_inches = 0)
 
         plt.figure()
         plt.imshow(fake_output[0, -1,:,:], cmap = 'Reds')

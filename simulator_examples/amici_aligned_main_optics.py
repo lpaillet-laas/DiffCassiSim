@@ -130,6 +130,9 @@ if __name__ == '__main__':
 
     usecase = 'render'
 
+    usecase = 'psf_train_database'
+    usecase = 'psf_test_regular_database'
+
     oversample = 4
     
     d_last_surface_distance = 2*d_F + d_back_F +  d_prism_length
@@ -165,8 +168,9 @@ if __name__ == '__main__':
     #lens_group.system = [lens_group.system[0]]
     #lens_group.size_system = 1
 
-    lens_group = HSSystem(config_file_path = '../system_specs/system_256_amici.yml', device='cpu')
     print("Pixels: ", lens_group.central_positions_wavelengths(torch.linspace(450, 650, 28))[1][:, 1] - lens_group.central_positions_wavelengths(torch.linspace(450, 650, 28))[1][:, 1].min())
+
+    print("Old: ", lens_group.central_positions_wavelengths(wavelengths = torch.tensor([520.]).float().to(device)))
     
     #print(lens_group.pixel_dispersed)
     lens_group.plot_setup2D()
@@ -646,7 +650,9 @@ if __name__ == '__main__':
         lens_group.compare_psf(N, params, max_angle, pixel_size, kernel_size = 11, show_rays = False, show_res = False)
         
     elif usecase == "psf_train_database":
-        N = 58
+        lens_group.save_dir = "./psf_database_amici/"
+
+        N = 40
         nb_ray = 1 + 3*N*(N-1) # Hexapolar number of rays based on N
         print(f"Nb rays: {nb_ray}")
         max_angle = 0.05*180/np.pi
@@ -655,7 +661,7 @@ if __name__ == '__main__':
         nb_pts = 50
         min_w = 450
         max_w = 650
-        n_w = 55
+        n_w = 28
         line_pos_list = np.linspace(-lim, lim, nb_pts)
         col_pos_list = np.linspace(-lim, lim, nb_pts)
         wavelength_list = np.linspace(min_w, max_w, n_w)
@@ -663,7 +669,7 @@ if __name__ == '__main__':
         lens_group.create_train_database(N, line_pos_list, col_pos_list, max_angle, wavelength_list, lim)
 
     elif usecase == "psf_test_database":
-        N = 58
+        N = 40
         nb_ray = 1 + 3*N*(N-1) # Hexapolar number of rays based on N
         print(f"Nb rays: {nb_ray}")
         max_angle = 0.05*180/np.pi
@@ -677,21 +683,23 @@ if __name__ == '__main__':
         lens_group.create_test_database(N, line_pos_list, col_pos_list, max_angle, wavelength_list, lim, index_save = True)
 
     elif usecase == "psf_test_regular_database":
-        N = 58
+        lens_group.save_dir = "./psf_database_amici/"
+        
+        N = 40
         nb_ray = 1 + 3*N*(N-1) # Hexapolar number of rays based on N
         print(f"Nb rays: {nb_ray}")
         max_angle = 0.05*180/np.pi
 
         lim = 2.7
-        nb_pts = 50
+        nb_pts = 10
         min_w = 450
         max_w = 650
-        n_w = 55
+        n_w = 28
         line_pos_list = np.linspace(-lim, lim, nb_pts)[:-1] + 2*lim/(nb_pts-1)/2
         col_pos_list = np.linspace(-lim, lim, nb_pts)[:-1] + 2*lim/(nb_pts-1)/2
         wavelength_list = np.linspace(min_w, max_w, n_w)
 
-        lens_group.create_test_regular_database(N, line_pos_list, col_pos_list, max_angle, wavelength_list, 2.56, reduced = True, index_save = True)
+        lens_group.create_test_regular_database(N, line_pos_list, col_pos_list, max_angle, wavelength_list, lim, reduced = False, index_save = True)
 
     elif usecase == "view_psf_field":
         N = 58

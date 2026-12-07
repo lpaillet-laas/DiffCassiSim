@@ -14,8 +14,10 @@ import os
 class DD_CASSI(HSSystem):
     def __init__(self, list_systems_surfaces=None, list_systems_materials=None,
                  list_d_sensor=None, list_r_last=None, list_film_size=None, list_pixel_size=None, list_theta_x=None, list_theta_y=None, list_theta_z=None, list_origin=None, list_shift=None, list_rotation_order=None,
+                 list_relative_origin = None,
                  mask = None, mask_pixelsize = None, mask_d = 0., mask_theta = None, mask_origin = None, mask_shift = None, mask_index = None,
                  wavelengths=None, device='cuda',
+                 use_sellmeier = True,
                  save_dir = None, 
                  config_file_path = None):
         """
@@ -41,7 +43,7 @@ class DD_CASSI(HSSystem):
             mask_theta (list[float], optional): Rotation angles (in degrees) for the mask, along the x, y, z axis. Defaults to None.
             mask_origin (tuple[float, float, float], optional): Origin positions in x, y, z coordinates for the mask. Defaults to None.
             mask_shift (tuple[float, float, float], optional): Shifts of the mask relative to the origin in x, y, z coordinates. Defaults to None.
-            mask_index (int, optional): Index of the last surface before the mask. If None, will be initialized to len(self.system)//2 - 1. Defaults to None.
+            mask_index (int, optional): Index of the last object before the mask. If None, will be initialized to len(self.system)//2 - 1. Defaults to None.
             wavelengths (torch.Tensor, optional): Considered wavelengths for the usage of the system. Defaults to None.
             device (str, optional): Device to use for the computations. Defaults to 'cuda'.
             save_dir (str, optional): Directory to save the results. Defaults to None.
@@ -61,6 +63,8 @@ class DD_CASSI(HSSystem):
             self.wavelengths = wavelengths
             self.device = device
             self.save_dir = save_dir
+            
+            self.use_sellmeier = use_sellmeier
 
             self.list_d_sensor = list_d_sensor
             self.list_r_last = list_r_last
@@ -70,6 +74,7 @@ class DD_CASSI(HSSystem):
             self.list_theta_y = list_theta_y if list_theta_y is not None else [0. for _ in range(len(list_systems_surfaces))]
             self.list_theta_z = list_theta_z if list_theta_z is not None else [0. for _ in range(len(list_systems_surfaces))]
             self.list_origin = list_origin if list_origin is not None else [[0., 0., 0.] for _ in range(len(list_systems_surfaces))]
+            self.list_relative_origin = list_relative_origin
             self.list_shift = list_shift if list_shift is not None else [[0., 0., 0.] for _ in range(len(list_systems_surfaces))]
             self.list_rotation_order = list_rotation_order
 
@@ -84,7 +89,7 @@ class DD_CASSI(HSSystem):
         
         self.entry_radius = self.systems_surfaces[0][0]['R']
 
-        self.create_system(self.list_d_sensor, self.list_r_last, self.list_film_size, self.list_pixel_size, self.list_theta_x, self.list_theta_y, self.list_theta_z, self.list_origin, self.list_shift, self.list_rotation_order)
+        self.create_system(self.list_d_sensor, self.list_r_last, self.list_film_size, self.list_pixel_size, self.list_theta_x, self.list_theta_y, self.list_theta_z, self.list_origin, self.list_shift, self.list_rotation_order, list_relative_origin = self.list_relative_origin)
         self.pos_dispersed, self.pixel_dispersed = self.central_positions_wavelengths(self.wavelengths) # In x,y coordinates for pos, in lines, columns (y, x) for pixel
         
         if self.mask_index is None:
@@ -93,6 +98,8 @@ class DD_CASSI(HSSystem):
         self.compute_mask_transformation(self.mask_origin, self.mask_shift, self.mask_theta[0], self.mask_theta[1], self.mask_theta[2])
 
         self.mask_mts_prepared = False
+
+        self.use_one_arm = False
 
     def export_system(self, filepath = "system.yml"):
         """
@@ -142,32 +149,43 @@ class DD_CASSI(HSSystem):
         Returns:
             None
         """
+        
+        super().import_system(filepath)
+        
         with open(filepath, 'r') as file:
             system_dict = yaml.safe_load(file)
         
-        self.systems_surfaces = system_dict['systems_surfaces']
-        self.systems_materials = system_dict['systems_materials']
-        self.list_d_sensor = system_dict['list_d_sensor']
-        self.list_r_last = system_dict['list_r_last']
-        self.list_film_size = system_dict['list_film_size']
-        self.list_pixel_size = system_dict['list_pixel_size']
-        self.list_theta_x = system_dict['list_theta_x']
-        self.list_theta_y = system_dict['list_theta_y']
-        self.list_theta_z = system_dict['list_theta_z']
-        self.list_origin = system_dict['list_origin']
-        self.list_shift = system_dict['list_shift']
-        self.list_rotation_order = system_dict['list_rotation_order']
-
+        self.mask = None
+        try: 
+            self.mask = torch.load(system_dict['mask_path'])
+        except:
+            self.mask = torch.from_numpy(np.load(system_dict['mask_path']))
         self.mask_d = system_dict['mask_d']
         self.mask_pixelsize = system_dict['mask_pixelsize']
         self.mask_theta = system_dict['mask_theta']
         self.mask_origin = system_dict['mask_origin']
         self.mask_shift = system_dict['mask_shift']
         self.mask_index = system_dict['mask_index']
+        
+        # self.systems_surfaces = system_dict['systems_surfaces']
+        # self.systems_materials = system_dict['systems_materials']
+        # self.list_d_sensor = system_dict['list_d_sensor']
+        # self.list_r_last = system_dict['list_r_last']
+        # self.list_film_size = system_dict['list_film_size']
+        # self.list_pixel_size = system_dict['list_pixel_size']
+        # self.list_theta_x = system_dict['list_theta_x']
+        # self.list_theta_y = system_dict['list_theta_y']
+        # self.list_theta_z = system_dict['list_theta_z']
+        # self.list_origin = system_dict['list_origin']
+        # self.list_shift = system_dict['list_shift']
+        # self.list_rotation_order = system_dict['list_rotation_order']
 
-        self.wavelengths = torch.tensor(system_dict['wavelengths']).float()
-        self.device = system_dict['device']
-        self.save_dir = system_dict['save_dir'] 
+        # self.wavelengths = torch.tensor(system_dict['wavelengths']).float()
+        # self.device = system_dict['device']
+        # self.save_dir = system_dict['save_dir']
+    
+    def copy_system(self):
+            return DD_CASSI(list_systems_surfaces=self.systems_surfaces, list_systems_materials=self.systems_materials, list_d_sensor = self.list_d_sensor, list_r_last=self.list_r_last, list_film_size=self.list_film_size, list_pixel_size=self.list_pixel_size, list_theta_x=self.list_theta_x, list_theta_y=self.list_theta_y, list_origin=self.list_origin, list_shift=self.list_shift, list_rotation_order=self.list_rotation_order, list_relative_origin=self.list_relative_origin, mask=self.mask, mask_d=self.mask_d, mask_pixelsize=self.mask_pixelsize, mask_theta=self.mask_theta, mask_origin=self.mask_origin, mask_shift=self.mask_shift, mask_index = self.mask_index, wavelengths=self.wavelengths, use_sellmeier=self.use_sellmeier, device=self.device, save_dir=self.save_dir)
     
     def modify_mask(self, mask):
         self.mask = mask
@@ -192,7 +210,7 @@ class DD_CASSI(HSSystem):
         """
         mask_lens_object = do.Lensgroup(origin, shift, theta_x, theta_y, theta_z, rotation_order, device = self.device)
         if self.mask is not None:
-            surf = [do.FakeScreen(self.mask_pixelsize * self.mask.shape[0], self.mask_d, is_square = True), do.FakeScreen(self.mask_pixelsize * self.mask.shape[0], self.mask_d, is_square = True)]
+            surf = [do.FakeScreen(self.mask_pixelsize * self.mask.shape[0]/2, self.mask_d, is_square = True), do.FakeScreen(self.mask_pixelsize * self.mask.shape[0]/2, self.mask_d, is_square = True)]
         else:
             surf = [do.FakeScreen(self.mask_pixelsize, self.mask_d, is_square = True), do.FakeScreen(self.mask_pixelsize, self.mask_d, is_square = True)]
         materials = ['air', 'air', 'air']
@@ -267,7 +285,7 @@ class DD_CASSI(HSSystem):
         if t_mask is None:
             t_mask = np.array([0, 0, z0])
 
-        texture = torch.from_numpy(self.mask) if not isinstance(self.mask, torch.Tensor) else self.mask
+        texture = torch.from_numpy(self.mask).float() if not isinstance(self.mask, torch.Tensor) else self.mask.float()
         #texture = texture.clone().rot90(1, [0, 1]).to(self.device)
         
         screen = do.Screen(
@@ -288,7 +306,7 @@ class DD_CASSI(HSSystem):
         elif shading_type == "all":
             raise NotImplementedError
 
-        valid_rays = valid_last & torch.tensor((masked_image > 0))
+        valid_rays = valid_last & (torch.tensor((masked_image > 0)) if not isinstance(masked_image, torch.Tensor) else (masked_image > 0))
 
         if save_pos:
             return uv, valid_last
@@ -316,9 +334,10 @@ class DD_CASSI(HSSystem):
         if z0_mask is None:
             z0_mask = self.mask_lens_object.to_world.transform_point(torch.tensor([0., 0., self.mask_d]).to(self.device)).cpu().detach().numpy()[2]
 
-        print("z0 mask: ", z0_mask)
+        # print("z0 total:", self.z0)
+        # print("z0 mask: ", z0_mask)
 
-        if self.mask_index == 0:
+        if (not self.use_one_arm) and self.mask_index == 0:
             if save_pos and not fixed_mask:
                 uv_mask, valid_mask = self.apply_mask(z0_mask, ray_mid, valid, self.mask_R, self.mask_t, shading_type = "single", save_pos = True)
             else:
@@ -334,7 +353,7 @@ class DD_CASSI(HSSystem):
 
                 ray_mid = lens.to_world.transform_ray(ray_mid)
 
-                if self.mask_index == ind + 1:
+                if (not self.use_one_arm) and self.mask_index == ind + 1:
                     if save_pos and not fixed_mask:
                         uv_mask, valid_mask = self.apply_mask(z0_mask, ray_mid, valid_1, self.mask_R, self.mask_t, shading_type = "single", save_pos = True)
                     else:
@@ -354,7 +373,7 @@ class DD_CASSI(HSSystem):
             ray_last = self.system[-1].to_world.transform_ray(ray_last)
             #print("Ray last: ", ray_last)
 
-            if self.mask_index == len(self.system) - 1:
+            if (not self.use_one_arm) and self.mask_index == len(self.system) - 1:
                 if save_pos and not fixed_mask:
                     uv_mask, valid_mask = self.apply_mask(z0_mask, ray_last, valid_last, self.mask_R, self.mask_t, shading_type = "single", save_pos = True)
                 else:
@@ -369,7 +388,7 @@ class DD_CASSI(HSSystem):
         # Apply mask to filter out invalid rays
         valid_render = valid_last & valid_screen
         
-        print("Ratio valid rays: ", (torch.sum(valid_render)/(screen.texture.shape[0]*screen.texture.shape[1])).item())
+        # print("Ratio valid rays: ", (torch.sum(valid_render)/(self.system[0].film_size[0]*self.system[0].film_size[1])).item())
 
         if save_pos and not fixed_mask:
             return uv, valid_render, uv_mask, valid_mask
@@ -418,7 +437,15 @@ class DD_CASSI(HSSystem):
             tuple: A tuple containing the positions of the rays (big_uv) and the corresponding mask (big_mask).
         """
         if z0 is None:
-            z0 = torch.tensor([self.system[-1].d_sensor*torch.cos(self.system[-1].theta_y*np.pi/180).item() + self.system[-1].origin[-1] + self.system[-1].shift[-1]]).cpu().detach().item()
+            if self.system[-1].mts_prepared:
+                if hasattr(self, 'z0'):
+                    z0 = self.z0
+                else:
+                    raise ValueError("z0 must be provided if the system has already been prepared for MTS and has no z0 attribute")
+            else:
+                z0 = torch.tensor([self.system[-1].d_sensor*torch.cos(self.system[-1].theta_y*np.pi/180).item() + self.system[-1].origin[-1] + self.system[-1].shift[-1]]).cpu().detach().item()
+        
+        self.z0 = z0
         
         start_distance = z0
         if (not self.mask_pixelsize == 0.) and (not self.mask_mts_prepared):
@@ -428,15 +455,19 @@ class DD_CASSI(HSSystem):
             offsets = [0 for i in range(self.size_system)]
 
         # set a rendering image sensor, and call prepare_mts to prepare the lensgroup for rendering
+        flag = False
         for i, lens in enumerate(self.system[::-1]):
             lens_mts_R, lens_mts_t = lens._compute_transformation().R, lens._compute_transformation().t
+            if not lens.mts_prepared:
+                flag = True
             if i > 0:
                 self.prepare_mts(-i-1, lens.pixel_size, lens.film_size, start_distance = max_z + offsets[-i-1], R=lens_mts_R, t=lens_mts_t)
             else:
                 max_z = lens.d_sensor*torch.cos(lens.theta_y*np.pi/180) + lens.origin[-1] + lens.shift[-1] # Last z coordinate in absolute coordinates
                 self.prepare_mts(-1, lens.pixel_size, lens.film_size, start_distance = max_z + offsets[-1], R=lens_mts_R, t=lens_mts_t)   
 
-        self.system = self.system[::-1] # The system is reversed
+        if flag:
+            self.system = self.system[::-1] # The system is reversed
         
         # create a dummy screen
         pixelsize = self.system[-1].pixel_size # [mm]
@@ -472,7 +503,10 @@ class DD_CASSI(HSSystem):
         for wavelength_id, wavelength in enumerate(wavelengths):
             # multi-pass rendering by sampling the aperture
             for i in tqdm(range(ray_counts_per_pixel)):
-                uv, valid_render, uv_mask, valid_mask = self.render_single_back_save_pos(wavelength, screen, numerical_aperture=numerical_aperture, fixed_mask = fixed_mask)
+                if fixed_mask:
+                    uv, valid_render = self.render_single_back_save_pos(wavelength, screen, numerical_aperture=numerical_aperture, fixed_mask = fixed_mask)
+                else:
+                    uv, valid_render, uv_mask, valid_mask = self.render_single_back_save_pos(wavelength, screen, numerical_aperture=numerical_aperture, fixed_mask = fixed_mask)
                 big_uv[wavelength_id, i, :, :] = uv
                 big_mask[wavelength_id, i, :] = valid_render
 
@@ -514,6 +548,17 @@ class DD_CASSI(HSSystem):
 
         # create a dummy screen
         pixelsize = self.system[0].pixel_size # [mm]
+
+        if z0 is None:
+            if self.system[-1].mts_prepared:
+                if hasattr(self, 'z0'):
+                    z0 = self.z0
+                else:
+                    raise ValueError("z0 must be provided if the system has already been prepared for MTS and has no z0 attribute")
+            else:
+                z0 = torch.tensor([self.system[-1].d_sensor*torch.cos(self.system[-1].theta_y*np.pi/180).item() + self.system[-1].origin[-1] + self.system[-1].shift[-1]]).cpu().detach().item()
+
+        self.z0 = z0
 
         nb_wavelengths = len(wavelengths)
 
@@ -587,18 +632,19 @@ class DD_CASSI(HSSystem):
         print(f"Elapsed rendering time: {time.time()-time_start:.3f}s")
         if plot and (nb_wavelengths==3):
             plt.imshow(np.flip(I_rendered_plot/I_rendered_plot.max(axis=(0,1))[np.newaxis, np.newaxis, :], axis=2))
-            plt.title("RGB rendered with dO")
+            plt.title("RGB rendered with FROMAGE")
             plt.show()
-        ax, fig = plt.subplots((nb_wavelengths+2)// 3, 3, figsize=(15, 5))
-        ax.suptitle("Rendered with dO")
-        for i in range(nb_wavelengths):
-            fig.ravel()[i].set_title("Wavelength: " + str(float(wavelengths[i])) + " nm")
-            if nb_wavelengths > 3:
-                fig[i//3, i % 3].imshow(I_rendered_plot[:,:,i])
-            else:
-                fig[i].imshow(I_rendered_plot[:,:,i])
-            if save and self.save_dir is not None:
-                plt.imsave(os.path.join(self.save_dir, f"rendered_{wavelengths[i]}.png"), I_rendered_plot[:,:,i])
+        if plot or save:
+            ax, fig = plt.subplots((nb_wavelengths+2)// 3, 3, figsize=(15, 5))
+            ax.suptitle("Rendered with FROMAGE")
+            for i in range(nb_wavelengths):
+                fig.ravel()[i].set_title("Wavelength: " + str(float(wavelengths[i])) + " nm")
+                if nb_wavelengths > 3:
+                    fig[i//3, i % 3].imshow(I_rendered_plot[:,:,i])
+                else:
+                    fig[i].imshow(I_rendered_plot[:,:,i])
+                if save and self.save_dir is not None:
+                    plt.imsave(os.path.join(self.save_dir, f"rendered_{wavelengths[i]}.png"), I_rendered_plot[:,:,i])
         if plot:
             plt.show()
             plt.imshow(np.sum(I_rendered_plot, axis=2))
@@ -634,6 +680,17 @@ class DD_CASSI(HSSystem):
 
         # create a dummy screen
         pixelsize = self.system[0].pixel_size # [mm]
+
+        if z0 is None:
+            if self.system[-1].mts_prepared:
+                if hasattr(self, 'z0'):
+                    z0 = self.z0
+                else:
+                    raise ValueError("z0 must be provided if the system has already been prepared for MTS and has no z0 attribute")
+            else:
+                z0 = torch.tensor([self.system[-1].d_sensor*torch.cos(self.system[-1].theta_y*np.pi/180).item() + self.system[-1].origin[-1] + self.system[-1].shift[-1]]).cpu().detach().item()
+
+        self.z0 = z0
 
         nb_wavelengths = len(wavelengths)
 
@@ -726,6 +783,17 @@ class DD_CASSI(HSSystem):
         # create a dummy screen
         pixelsize = self.system[0].pixel_size # [mm]
 
+        if z0 is None:
+            if self.system[-1].mts_prepared:
+                if hasattr(self, 'z0'):
+                    z0 = self.z0
+                else:
+                    raise ValueError("z0 must be provided if the system has already been prepared for MTS and has no z0 attribute")
+            else:
+                z0 = torch.tensor([self.system[-1].d_sensor*torch.cos(self.system[-1].theta_y*np.pi/180).item() + self.system[-1].origin[-1] + self.system[-1].shift[-1]]).cpu().detach().item()
+
+        self.z0 = z0
+
         nb_wavelengths = len(wavelengths)
 
         texture_torch = torch.Tensor(texture).float().to(device=self.device)
@@ -797,12 +865,11 @@ class DD_CASSI(HSSystem):
             I_rendered (ndarray): The rendered image.
         """
         #start_distance = self.system[0].d_sensor*torch.cos(self.system[0].theta_y*np.pi/180) + self.system[0].origin[-1] + self.system[0].shift[-1]
-        if z0 is None:
-            z0 = torch.tensor([self.system[-1].d_sensor*torch.cos(self.system[-1].theta_y*np.pi/180).item() + self.system[-1].origin[-1] + self.system[-1].shift[-1]]).cpu().detach().item()
-
-        start_distance = z0
-        
         if (not self.mask_pixelsize == 0.) and (not self.mask_mts_prepared):
+            if z0 is None:
+                z0 = torch.tensor([self.system[-1].d_sensor*torch.cos(self.system[-1].theta_y*np.pi/180).item() + self.system[-1].origin[-1] + self.system[-1].shift[-1]]).cpu().detach().item()
+
+            start_distance = z0
             self.prepare_mts_mask(start_distance=start_distance)
         return super().propagate(texture, nb_rays, wavelengths, z0, offsets, numerical_aperture, save, plot)
     

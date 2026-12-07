@@ -23,8 +23,9 @@ import h5py
 
 class HSSystem:
     def __init__(self, list_systems_surfaces=None, list_systems_materials=None,
-                 list_d_sensor=None, list_r_last=None, list_film_size=None, list_pixel_size=None, list_theta_x=None, list_theta_y=None, list_theta_z=None, list_origin=None, list_shift=None, list_rotation_order=None,
+                 list_d_sensor=None, list_r_last=None, list_film_size=None, list_pixel_size=None, list_theta_x=None, list_theta_y=None, list_theta_z=None, list_origin=None, list_shift=None, list_rotation_order=None, list_relative_origin = None,
                  wavelengths=None, device='cuda',
+                 use_sellmeier = True,
                  save_dir = None, 
                  config_file_path = None):
         """
@@ -42,6 +43,7 @@ class HSSystem:
             list_theta_y (list[float], optional): List of rotation angles (in degrees) along the y axis for each lens group. Defaults to None.
             list_theta_z (list[float], optional): List of rotation angles (in degrees) along the z axis for each lens group. Defaults to None.
             list_origin (list[tuple[float, float, float]], optional): List of origin positions in x, y, z coordinates for each lens group. Defaults to None.
+            list_relative_origin (list[tuple[float, float, float]], optional): List of relative origin positions in x, y, z coordinates for each lens group. If provided, the origin of each lens group (except the first one) is computed relative to the last surface of the previous lens group. The provided float is added to this computed reference. Defaults to None.
             list_shift (list[tuple[float, float, float]], optional): List of shifts of the lens groups relative to the origin in x, y, z coordinates. Defaults to None.
             list_rotation_order (list[str], optional): List of operation orders for the computation of rotation matrices for each lens group. Defaults to None.
             wavelengths (torch.Tensor, optional): Considered wavelengths for the usage of the system. Defaults to None.
@@ -61,6 +63,8 @@ class HSSystem:
             self.wavelengths = wavelengths
             self.device = device
             self.save_dir = save_dir
+            
+            self.use_sellmeier = use_sellmeier
 
             self.list_d_sensor = list_d_sensor
             self.list_r_last = list_r_last
@@ -70,14 +74,14 @@ class HSSystem:
             self.list_theta_y = list_theta_y
             self.list_theta_z = list_theta_z
             self.list_origin = list_origin
+            self.list_relative_origin = list_relative_origin
             self.list_shift = list_shift
             self.list_rotation_order = list_rotation_order
+            
         
-        self.entry_radius = self.systems_surfaces[0][0]['R']
-
-        self.create_system(self.list_d_sensor, self.list_r_last, self.list_film_size, self.list_pixel_size, self.list_theta_x, self.list_theta_y, self.list_theta_z, self.list_origin, self.list_shift, self.list_rotation_order)
+        self.create_system(self.list_d_sensor, self.list_r_last, self.list_film_size, self.list_pixel_size, self.list_theta_x, self.list_theta_y, self.list_theta_z, self.list_origin, self.list_shift, self.list_rotation_order, list_relative_origin = self.list_relative_origin)
+        self.entry_radius = self.system[0].surfaces[0].r
         self.pos_dispersed, self.pixel_dispersed = self.central_positions_wavelengths(self.wavelengths) # In x,y coordinates for pos, in lines, columns (y, x) for pixel
-
     
     def create_lensgroup(self, surfaces, materials, d_sensor, r_last, film_size=None, pixel_size=None,
                      theta_x=0., theta_y=0., theta_z=0., origin=np.zeros(3), shift=np.zeros(3), rotation_order='xyz'):
@@ -86,18 +90,22 @@ class HSSystem:
 
         Args:
             surfaces (list[dict]): List of dictionaries representing the surfaces. Each dictionary should contain the following keys:
-                - type (str): Type of the surface. Can be 'Aspheric', 'XYPolynomial', or 'BSpline'.
+                - type (str): Type of the surface. Can be 'Aspheric', 'XYPolynomial', 'BSpline', 'Mesh', 'ThinLens', 'ThinLenslet', 'Mirror', 'Aperture' or 'Blackbox'.
                 - R (float): Radius of the surface.
                 - d (float): Distance from the last surface.
+                - is_square (bool): Whether the surface is square or round.
                 - params (dict): Parameters of the surface. The allowed fields depend on the surface type:
-                    - For 'Aspheric': 'c' (float), 'k' (float), 'ai' (float or None), 'is_square' (bool).
-                    - For 'XYPolynomial': 'J' (float), 'ai' (float or None), 'b' (float or None), 'is_square' (bool).
-                    - For 'BSpline': 'size' (tuple[int, int]) necessary, 'px' (int), 'py' (int), 'tx' (float or None), 'ty' (float or None), 'c' (float or None), 'is_square' (bool).
-                    - For 'ThinLens': 'f' (float), 'is_square' (bool).
-                    - For 'FocusThinLens': 'f' (float), 'is_square' (bool).
-                    - For 'ThinLenslet': 'f' (float), 'r0' (float), 'c0' (list[float, float]), 'is_square' (bool).
-                    - For 'Mirror': 'is_square' (bool).
-                    - For 'Aperture': 'is_square' (bool).
+                    - For 'Aspheric': 'c' (float), 'k' (float), 'ai' (float or None).
+                    - For 'XYPolynomial': 'J' (float), 'ai' (float or None), 'b' (float or None).
+                    - For 'BSpline': 'size' (tuple[int, int]) necessary, 'px' (int), 'py' (int), 'tx' (float or None), 'ty' (float or None), 'c' (float or None).
+                    - For 'Mesh': 'size' (tuple[int, int]), 'c' (2D array or tensor)
+                    - For 'ThinLens': 'f' (float).
+                    - For 'FocusThinLens': 'f' (float).
+                    - For 'ThinLenslet': 'f' (float), 'r0' (float), 'c0' (list[float, float]).
+                    - For 'Mirror': None.
+                    - For 'Aperture': None.
+                    - For 'Blackbox': 'model_name' (str), 'model_path' (str), 'model_reverse_name' (str or None), 'z_in' (float), 'z_out' (float), 'mode' (str['forward'|'backward']).
+                    - For 'Import': 'file_path' (str). The class will automatically get and create materials, but for the creation placeholder materials are still needed.
             materials (list[str]): List of the names of the desired materials.
             d_sensor (float): Distance from the origin to the sensor.
             r_last (float): Radius of the last surface.
@@ -114,8 +122,13 @@ class HSSystem:
             Lensgroup: Lens group object representing the created lens group.
         """
         surfaces_processed = []
+        indices_import = []
+        imported_materials = []
+        imported_catalogs = []
         accumulated_d = 0
-        for surface in surfaces:
+        for i, surface in enumerate(surfaces):
+            if not ('params' in surface):
+                surface['params'] = {}
             if surface['type'] == 'Aspheric':
                 arguments = ['c', 'k', 'ai', 'is_square']
                 for argument in arguments:
@@ -129,9 +142,8 @@ class HSSystem:
                             surface[argument] = surface['params'][argument]
                         else:
                             surface[argument] = False
-
                 surfaces_processed.append(do.Aspheric(
-                    surface['R'], surface['d']+accumulated_d, c=surface['params']['c'], ai=surface['params']['ai'], is_square=surface['is_square'], device=self.device
+                    surface['R'], surface['d']+accumulated_d, c=surface['params']['c'], k=surface['params']['k'], ai=surface['params']['ai'], is_square=surface['is_square'], device=self.device
                 ))
             elif surface['type'] == 'XYPolynomial':
                 arguments = ['J', 'ai', 'b', 'is_square']
@@ -166,6 +178,22 @@ class HSSystem:
                             surface[argument] = False
                 surfaces_processed.append(do.BSpline(
                     surface['R'], surface['d']+accumulated_d, size=surface['params']['size'], px=surface['params']['px'], py=surface['params']['py'], tx=surface['params']['tx'], ty=surface['params']['ty'], c=surface['params']['c'], is_square=surface['is_square'], device=self.device
+                ))
+            elif surface['type'] == 'Mesh':
+                arguments = ['size', 'c', 'is_square']
+                for argument in arguments:
+                    if argument not in surface['params']:
+                        if argument =='size':
+                            raise AttributeError('size must be provided for Mesh surface.')
+                        elif argument in ['c']:
+                            surface['params'][argument] = None
+                    if (argument == 'is_square') and (argument not in surface):
+                        if argument in surface['params']:
+                            surface[argument] = surface['params'][argument]
+                        else:
+                            surface[argument] = False
+                surfaces_processed.append(do.Mesh(
+                    surface['R'], surface['d']+accumulated_d, size=surface['params']['size'], c=surface['params']['c'], is_square=surface['is_square'], device=self.device
                 ))
             elif surface['type'] == 'ThinLens':
                 arguments = ['f', 'is_square']
@@ -235,12 +263,80 @@ class HSSystem:
                 surfaces_processed.append(do.Aperture(
                     surface['R'], surface['d'] + accumulated_d, is_square=surface['is_square'], device=self.device
                 ))
+            elif surface['type'] == 'Blackbox':
+                arguments = ['model_name', 'model_path', 'model_reverse_name', 'z_in', 'z_out', 'mode', 'is_square']
+                for argument in arguments:
+                    if argument not in surface['params']:
+                        if argument == "model_reverse_name":
+                            surface['params'][argument] = None
+                        elif argument == 'z_in':
+                            surface['params'][argument] = -1
+                        elif argument == 'z_out':
+                            surface['params'][argument] = 1
+                        elif argument == "mode":
+                            surface['params'][argument] = 'forward'
+                        elif argument == 'model_name':
+                            raise AttributeError('model_name must be provided for Blackbox surface.')
+                        elif argument == 'model_path':
+                            raise AttributeError('model_path must be provided for Blackbox surface.')
+                    if (argument == 'is_square') and (argument not in surface):
+                        if argument in surface['params']:
+                            surface[argument] = surface['params'][argument]
+                        else:
+                            surface[argument] = True
 
+                surfaces_processed.append(do.Blackbox(
+                    surface['R'], surface['d']+accumulated_d, surface['params']['model_name'], surface['params']['model_path'], surface['params']['model_reverse_name'], z_in = surface['params']['z_in'], z_out = surface['params']['z_out'], mode = surface['params']['mode'], is_square = surface['is_square'], device=self.device
+                ))
+            elif surface['type'] == 'Import':
+                arguments = ['file_path']
+                for argument in arguments:
+                    if argument not in surface['params']:
+                        raise AttributeError('file_path must be provided for a Import surface (typically a .zmx).')
+                if (argument == 'is_square') and (argument not in surface):
+                    if argument in surface['params']:
+                        surface[argument] = surface['params'][argument]
+                    else:
+                        surface[argument] = False
+                lens = do.Lensgroup(device=self.device)
+                lens.load_file(surface['params']['file_path'], verbose=False)
+                imported_surfaces = lens.surfaces
+                for s in imported_surfaces:
+                    s.d += surface['d']+accumulated_d
+                    surfaces_processed.append(s)
+                indices_import.append(i)
+                imported_materials.append(lens.materials)
+                imported_catalogs.append(lens.catalogs)
+            else:
+                raise ValueError(f"Surface type '{surface['type']}' is not recognized. Might need to be implemented in HSSystem.create_lensgroup.")
+            if 'mask_path' in surface:
+                try:
+                    surfaces_processed[-1].mask = torch.load(surface['mask_path']).float().to(self.device) if '.pt' in surface['mask_path'] else torch.from_numpy(np.load(surface['mask_path'])).float().to(self.device)
+                except:
+                    pass
             accumulated_d += surface['d']
         
         materials_processed = []
-        for material in materials:
-            materials_processed.append(do.Material(material))
+        import_flag = False
+        for i, material in enumerate(materials):
+            if import_flag:
+                import_flag = False
+                continue
+            if (i==0 and i in indices_import):
+                j = indices_import.index(i)
+                for mat in imported_materials[j]:
+                    materials_processed.append(do.Material(mat.name, catalogs = imported_catalogs[j], use_sellmeier=self.use_sellmeier))
+                import_flag = True
+            elif (i>0 and (i-1 in indices_import)) :
+                j = indices_import.index(i-1)
+                for mat in imported_materials[j]:
+                    materials_processed.append(do.Material(mat.name, catalogs = imported_catalogs[j], use_sellmeier=self.use_sellmeier))
+                import_flag = True
+            else:
+                if isinstance(material, tuple) or isinstance(material, list):
+                    materials_processed.append(do.Material(material[1], catalogs=[material[0]], use_sellmeier = self.use_sellmeier))
+                else:
+                    materials_processed.append(do.Material(material, use_sellmeier = self.use_sellmeier))
 
         lens = do.Lensgroup(device=self.device, theta_x=theta_x, theta_y=theta_y, theta_z=theta_z, origin=origin, shift=shift, rotation_order=rotation_order)
         lens.load(surfaces_processed, materials_processed)
@@ -251,7 +347,7 @@ class HSSystem:
 
         return lens
 
-    def create_system(self, list_d_sensor, list_r_last, list_film_size, list_pixel_size, list_theta_x, list_theta_y, list_theta_z, list_origin, list_shift, list_rotation_order):
+    def create_system(self, list_d_sensor, list_r_last, list_film_size, list_pixel_size, list_theta_x, list_theta_y, list_theta_z, list_origin, list_shift, list_rotation_order, list_relative_origin = None):
         """
         Create a system of lens groups based on the given parameters.
         Refer to create_lensgroup for the parameters of each lens group.
@@ -263,9 +359,17 @@ class HSSystem:
         if list_film_size is None:
             list_film_size = [0. for i in range(n)]
             self.list_film_size = list_film_size
+        elif (not isinstance(list_film_size[0], list)) or (len(list_film_size[0]) == 1):
+            list_film_size = [list_film_size[0].copy() if isinstance(list_film_size[0], list) else list_film_size.copy() for _ in range(n)]
+            self.list_film_size = list_film_size
+
         if list_pixel_size is None:
             list_pixel_size = [0. for i in range(n)]
             self.list_pixel_size = list_pixel_size
+        elif (not isinstance(list_pixel_size, list)) or (len(list_pixel_size) == 1):
+            list_pixel_size = [list_pixel_size if isinstance(list_pixel_size, float) else list_pixel_size[0] for _ in range(n)]
+            self.list_pixel_size = list_pixel_size
+
         if list_theta_x is None:
             list_theta_x = [0. for i in range(n)]
             self.list_theta_x = list_theta_x
@@ -284,6 +388,13 @@ class HSSystem:
         if list_rotation_order is None:
             list_rotation_order = ['xyz' for i in range(n)]
             self.list_rotation_order = list_rotation_order
+        if list_relative_origin is None:
+            list_relative_origin = [None for i in range(n)]
+        if (not isinstance(list_d_sensor, list)) or (len(list_d_sensor) == 1):
+            list_d_sensor = [None for _ in range(n-1)] + [list_d_sensor if isinstance(list_d_sensor, float) else list_d_sensor[0]]
+        if (not isinstance(list_r_last, list)) or (len(list_r_last) == 1):
+            list_r_last = [list_r_last if isinstance(list_r_last, float) else list_r_last[0] for _ in range(n)]
+            self.list_r_last = list_r_last 
 
         for i in range(n):
             lens_surface = self.systems_surfaces[i]
@@ -295,10 +406,36 @@ class HSSystem:
             theta_x = list_theta_x[i]
             theta_y = list_theta_y[i]
             theta_z = list_theta_z[i]
-            if list_origin[i] is None:
-                origin = np.zeros(3)
+            #print("List relative origin: ", list_relative_origin)
+            #print("List relative origin i: ", list_relative_origin[i])
+            #print("List origins: ", list_origin[i])
+            if i > 0 and list_relative_origin[i] is not None:
+                # Doesn't account for rotation of previous lensgroup
+                #origin = last_surface_origin + (list_relative_origin[i] if isinstance(list_relative_origin[i], np.ndarray) else np.array(list_relative_origin[i]))
+                origin = last_surface_origin + last_surface_transformation.transform_vector((torch.from_numpy(
+                    (list_relative_origin[i] if isinstance(list_relative_origin[i], np.ndarray) else np.array(list_relative_origin[i]))
+                ).float() + (torch.tensor([0., 0., (system.surfaces[-1].z_out - system.surfaces[-1].z_in)]) if isinstance(system.surfaces[-1], do.Blackbox) else 0)).to(self.device)).cpu().detach().numpy()
+                # origin = last_surface_origin + last_surface_transformation.transform_vector(torch.from_numpy(
+                #     (list_relative_origin[i] if isinstance(list_relative_origin[i], np.ndarray) else np.array(list_relative_origin[i]))
+                # ).float()).cpu().detach().numpy()
+
+                # print("Origin: ", origin)
+
+                list_origin[i] = origin.tolist()
+                self.list_origin[i] = list_origin[i]
             else:
-                origin = list_origin[i]
+                if (list_relative_origin is not None) and (any(list_relative_origin[i] is not None for i in range(n))):
+                    if i == 0:
+                        if list_relative_origin[i] is not None:
+                            origin = np.array(list_relative_origin[i])
+                        else:
+                            origin = np.zeros(3)
+                    else:
+                        origin = last_surface_origin
+                    list_origin[i] = origin.tolist()
+                    self.list_origin[i] = list_origin[i]
+                else:
+                    origin = list_origin[i] if list_origin[i] is not None else np.zeros(3)
             if list_shift[i] is None:
                 shift = np.zeros(3)
             else:
@@ -306,13 +443,31 @@ class HSSystem:
             if list_rotation_order[i] is None:
                 rotation_order = 'xyz'
             else:
-                rotation_order = list_rotation_order[i]
+                rotation_order = list_rotation_order[i].lower()
+                if rotation_order not in ['xyz', 'xzy', 'yxz', 'yzx', 'zxy', 'zyx']:
+                    raise ValueError("Rotation order must be one of 'xyz', 'xzy', 'yxz', 'yzx', 'zxy', 'zyx'.")
             system = self.create_lensgroup(surfaces=lens_surface, materials=lens_material,
                                            d_sensor=d_sensor, r_last=r_last, film_size=film_size, pixel_size=pixel_size,
                                            theta_x=theta_x, theta_y=theta_y, theta_z=theta_z, origin=origin, shift=shift, rotation_order=rotation_order)
+            if i+1 < n and list_relative_origin:
+                pos_z = system.surfaces[-1].surface_with_offset(torch.tensor(0.0), torch.tensor(0.0)).squeeze()
+
+                last_surface_origin = system.to_world.transform_point(
+                        torch.stack(
+                            (torch.tensor(0.0, device=pos_z.device), torch.zeros_like(pos_z, device=pos_z.device), pos_z), dim=-1
+                        )
+                    ).cpu().detach().numpy()
+                last_surface_transformation = system.to_world
             self.system[i] = system
 
+        for i in range(n-2, -1, -1):
+            if self.system[i].d_sensor is None:
+                self.system[i].d_sensor = self.system[i+1].d_sensor + torch.norm(self.system[i+1].origin + self.system[i+1].shift - self.system[i].origin - self.system[i].shift, p=2)
+                list_d_sensor[i] = self.system[i].d_sensor.item() if torch.is_tensor(self.system[i].d_sensor) else self.system[i].d_sensor
+        self.list_d_sensor = list_d_sensor
+
         self.d_subsystems = torch.zeros(n, device=self.device)
+
         return self.system
     
     def export_system(self, filepath = "system.yml"):
@@ -338,6 +493,7 @@ class HSSystem:
         system_dict['list_origin'] = list(self.list_origin)
         system_dict['list_shift'] = list(self.list_shift)
         system_dict['list_rotation_order'] = list(self.list_rotation_order)
+        system_dict['use_sellmeier'] = self.use_sellmeier
         system_dict['wavelengths'] = self.wavelengths.tolist()
         system_dict['device'] = str(self.device)
         system_dict['save_dir'] = str(self.save_dir) if self.save_dir is not None else None
@@ -356,22 +512,123 @@ class HSSystem:
         """
         with open(filepath, 'r') as file:
             system_dict = yaml.safe_load(file)
-        
-        self.systems_surfaces = system_dict['systems_surfaces']
-        self.systems_materials = system_dict['systems_materials']
-        self.list_d_sensor = system_dict['list_d_sensor']
-        self.list_r_last = system_dict['list_r_last']
-        self.list_film_size = system_dict['list_film_size']
-        self.list_pixel_size = system_dict['list_pixel_size']
-        self.list_theta_x = system_dict['list_theta_x']
-        self.list_theta_y = system_dict['list_theta_y']
-        self.list_theta_z = system_dict['list_theta_z']
-        self.list_origin = system_dict['list_origin']
-        self.list_shift = system_dict['list_shift']
-        self.list_rotation_order = system_dict['list_rotation_order']
-        self.wavelengths = torch.tensor(system_dict['wavelengths']).float()
-        self.device = system_dict['device']
-        self.save_dir = system_dict['save_dir']
+        try:
+            self.systems_surfaces = system_dict['systems_surfaces']
+            self.systems_materials = system_dict['systems_materials']
+            self.list_d_sensor = system_dict['list_d_sensor']
+            self.list_r_last = system_dict['list_r_last']
+            self.list_film_size = system_dict['list_film_size']
+            self.list_pixel_size = system_dict['list_pixel_size']
+            self.list_theta_x = system_dict['list_theta_x']
+            self.list_theta_y = system_dict['list_theta_y']
+            self.list_theta_z = system_dict['list_theta_z']
+            self.list_origin = system_dict['list_origin']
+            if 'list_relative_origin' in system_dict:
+                self.list_relative_origin = system_dict['list_relative_origin']
+            else:
+                self.list_relative_origin = None
+            if 'use_sellmeier' in system_dict:
+                self.use_sellmeier = system_dict['use_sellmeier']
+            else:
+                self.use_sellmeier = True
+            self.list_shift = system_dict['list_shift']
+            self.list_rotation_order = system_dict['list_rotation_order']
+            self.wavelengths = torch.tensor(system_dict['wavelengths']).float()
+            self.device = system_dict['device']
+            self.save_dir = system_dict['save_dir']
+        except KeyError:
+            try:
+                # Read GUI file
+                self.systems_surfaces = []
+                # c_m -> c, ai_p -> ai
+                self.systems_materials = []
+                self.list_d_sensor = []
+                self.list_r_last = []
+                self.list_film_size = []
+                self.list_pixel_size = []
+                self.list_theta_x = []
+                self.list_theta_y = []
+                self.list_theta_z = []
+                self.list_origin = []
+                self.list_relative_origin = []
+                self.list_shift = []
+                self.list_rotation_order = []
+                self.wavelengths = torch.tensor(system_dict['wavelengths']).float() if 'wavelength' in system_dict else torch.tensor([450., 550., 650.])
+                if 'use_sellmeier' in system_dict['config']:
+                    self.use_sellmeier = system_dict['config']['use_sellmeier']
+                else:
+                    self.use_sellmeier = False
+                self.device = system_dict['config']['device']
+                self.save_dir = system_dict['config']['save_dir'] if system_dict['config']['save_dir'] != '' else None
+                
+                for id, item in enumerate(system_dict['items']):
+                    surfaces = []
+                    materials = []
+                    for id_sub, sub in enumerate(item['subdetails']):
+                        if sub['subtype'] == 'Material':
+                            if sub['name'].split(':')[0].strip() == 'Default':
+                                materials.append(sub['name'].split(':')[-1].strip())
+                            else:
+                                materials.append((sub['name'].split(':')[0].strip(), sub['name'].split(':')[-1].strip()))
+                        elif sub['subtype'] == 'Surface':
+                            surface = {
+                                'type': sub['type'],
+                            }
+                            if sub['type'] != 'Mirror':
+                                surface['params'] = {}
+                                
+                            for paramkey in sub.keys():
+                                if paramkey not in ['type', 'd', 'R', 'is_square', 'mask_path', 'id', 'name', 'subtype']:
+                                    value = sub[paramkey]
+                                    if paramkey == 'c_m':
+                                        paramkey = 'c'
+                                    if paramkey == 'ai_p':
+                                        paramkey = 'ai'
+                                    if sub['type'] == 'Mesh' and paramkey == 'c':
+                                        surface['params'][paramkey] = torch.load(value).float() if '.pt' in value else torch.from_numpy(np.load(value)).float()
+                                    else:
+                                        surface['params'][paramkey] = value
+                                        
+                            surface['d'] = sub['d']
+                            surface['R'] = sub['R']
+                            surface['is_square'] = sub['is_square']
+                            surface['mask_path'] = sub['mask_path']
+                            
+                            surfaces.append(surface)
+                        else:
+                            raise KeyError("Unrecognized subtype of subdetail.")
+                    
+                    # To allow for previewing the system when the user has not yet added the last material
+                    if len(materials) == len(surfaces):
+                        materials.append('air')
+                        
+                    self.systems_surfaces.append(surfaces)
+                    self.systems_materials.append(materials)
+    
+                    self.list_d_sensor.append(item['d_sensor_elem'])
+                    
+                    self.list_r_last.append(system_dict['config']['R_last'])
+                    self.list_film_size.append(item['film_size_elem'])
+                    self.list_pixel_size.append(item['pixel_size_elem'])
+                    self.list_theta_x.append(item['theta'][0])
+                    self.list_theta_y.append(item['theta'][1])
+                    self.list_theta_z.append(item['theta'][2])
+                    if system_dict['config']['relative']:
+                        self.list_origin.append(None)
+                        self.list_relative_origin.append(item['origin'])
+                    else:
+                        self.list_origin.append(item['origin'])
+                        self.list_relative_origin.append(None)
+                    self.list_shift.append(item['shift'])
+                    self.list_rotation_order.append(item['rotation_order'].lower())
+                if all(x == None for x in self.list_relative_origin):
+                    self.list_relative_origin = None
+            except KeyError:
+                raise KeyError("Wrong file, content cannot be read.")
+    
+    def copy_system(self):
+        return HSSystem(list_systems_surfaces=self.systems_surfaces, list_systems_materials=self.systems_materials, list_d_sensor = self.list_d_sensor, list_r_last=self.list_r_last, list_film_size=self.list_film_size, list_pixel_size=self.list_pixel_size, list_theta_x=self.list_theta_x, list_theta_y=self.list_theta_y, list_origin=self.list_origin, list_shift=self.list_shift, list_rotation_order=self.list_rotation_order, list_relative_origin=self.list_relative_origin, use_sellmeier=self.use_sellmeier, wavelengths=self.wavelengths, device=self.device, save_dir=self.save_dir)
+            
 
     def update_system(self, d_subsystems=None):
         """
@@ -465,10 +722,12 @@ class HSSystem:
             lens.surfaces.append(do.Aspheric(lens.r_last, lens.d_sensor, 0.0))
         
         # reverse surfaces
-        d_total = torch.tensor(lens.surfaces[-1].d, device=self.device, dtype=torch.float32)
+        d_total = torch.tensor(lens.surfaces[-1].d, device=self.device, dtype=torch.float32) if not isinstance(lens.surfaces[-1].d, torch.Tensor) else lens.surfaces[-1].d.clone().detach().float().to(self.device)
         #print("D_total: ", d_total)
         for i in range(len(lens.surfaces)):
-            lens.surfaces[i].d = - torch.tensor(lens.surfaces[i].d, device= self.device, dtype=torch.float32)
+            lens.surfaces[i].d = - (torch.tensor(lens.surfaces[i].d, device= self.device, dtype=torch.float32) if not isinstance(lens.surfaces[i].d, torch.Tensor) else lens.surfaces[i].d.clone().detach().float().to(self.device))
+            if isinstance(lens.surfaces[i], do.Blackbox):
+                lens.surfaces[i].d -= lens.surfaces[i].z_out + lens.surfaces[i].z_in
             if hasattr(lens.surfaces[i].d, 'value'):
                 lens.surfaces[i].d.value = lens.surfaces[i].d.value.item()
             lens.surfaces[i].reverse()
@@ -525,7 +784,6 @@ class HSSystem:
         # Sample rays from the sensor
         valid, ray_mid = self.system[0].sample_ray_sensor(wavelength, numerical_aperture = numerical_aperture)
 
-        #print("Ray 1: ", ray_mid)
         #print("Nb valid 1: ", torch.sum(valid))
         # Trace rays through each lens in the system
         if len(self.system) > 1:
@@ -534,7 +792,6 @@ class HSSystem:
                 ray_mid = lens.to_object.transform_ray(ray_mid)
                 valid_1, ray_mid = lens._trace(ray_mid)
                 ray_mid = lens.to_world.transform_ray(ray_mid)
-                #print(f"Ray mid: ", ray_mid)
                 #print("Nb valid mid: ", torch.sum(valid_1))
                 valid = valid & valid_1
 
@@ -552,7 +809,7 @@ class HSSystem:
             ray_last = ray_mid
             valid_last = valid
         
-
+        # print("Ray : ", ray_last)
         # Intersect rays with the screen
         uv, valid_screen = screen.intersect(ray_last)[1:]
         # Apply mask to filter out invalid rays
@@ -584,7 +841,7 @@ class HSSystem:
 
         return uv, mask
     
-    def save_pos_render(self, texture = None, nb_rays=20, wavelengths = [656.2725, 587.5618, 486.1327], z0=0, offsets=None, numerical_aperture = 0.05):
+    def save_pos_render(self, texture = None, nb_rays=20, wavelengths = [656.2725, 587.5618, 486.1327], z0=None, offsets=None, numerical_aperture = 0.05):
         """
         Renders a dummy image to save the positions of rays passing through the optical system.
         Args:
@@ -601,16 +858,32 @@ class HSSystem:
         if offsets is None:
             offsets = [0 for i in range(self.size_system)]
 
+        if z0 is None:
+            if self.system[-1].mts_prepared:
+                if hasattr(self, 'z0'):
+                    z0 = self.z0
+                else:
+                    raise ValueError("z0 must be provided if the system has already been prepared for MTS and has no z0 attribute")
+            else:
+                z0 = torch.tensor([self.system[-1].d_sensor*torch.cos(self.system[-1].theta_y*np.pi/180).item() + self.system[-1].origin[-1] + self.system[-1].shift[-1]]).cpu().detach().item()
+
+        self.z0 = z0
+
         # set a rendering image sensor, and call prepare_mts to prepare the lensgroup for rendering
+        flag = False
         for i, lens in enumerate(self.system[::-1]):
             lens_mts_R, lens_mts_t = lens._compute_transformation().R, lens._compute_transformation().t
+            if not lens.mts_prepared:
+                flag = True
+
             if i > 0:
                 self.prepare_mts(-i-1, lens.pixel_size, lens.film_size, start_distance = max_z + offsets[-i-1], R=lens_mts_R, t=lens_mts_t)
             else:
                 max_z = lens.d_sensor*torch.cos(lens.theta_y*np.pi/180) + lens.origin[-1] + lens.shift[-1] # Last z coordinate in absolute coordinates
                 self.prepare_mts(-1, lens.pixel_size, lens.film_size, start_distance = max_z + offsets[-1], R=lens_mts_R, t=lens_mts_t)   
 
-        self.system = self.system[::-1] # The system is reversed
+        if flag:
+            self.system = self.system[::-1] # The system is reversed
         
         # create a dummy screen
         pixelsize = self.system[-1].pixel_size # [mm]
@@ -620,7 +893,7 @@ class HSSystem:
         if texture is None:
             texture = np.ones(self.system[0].film_size + (nb_wavelengths,)).astype(np.float32)
         
-        texture_torch = torch.tensor(texture, dtype=torch.float32, device=self.device)
+        texture_torch = torch.tensor(texture, dtype=torch.float32, device=self.device) if not isinstance(texture, torch.Tensor) else texture.clone().detach().float().to(self.device)
 
         texture_torch = texture_torch.rot90(1, dims=[0, 1])
         texturesize = np.array(texture_torch.shape[0:2])
@@ -651,7 +924,7 @@ class HSSystem:
         return big_uv, big_mask
 
     def render_based_on_saved_pos(self, big_uv = None, big_mask = None, texture = None, nb_rays=20, wavelengths = [656.2725, 587.5618, 486.1327],
-                                  z0=0, save=False, plot = False):
+                                  z0=None, save=False, plot = False):
         """
         Renders an image based on the saved ray positions and validity.
 
@@ -670,6 +943,17 @@ class HSSystem:
         """
         # create a dummy screen
         pixelsize = self.system[0].pixel_size # [mm]
+
+        if z0 is None:
+            if self.system[-1].mts_prepared:
+                if hasattr(self, 'z0'):
+                    z0 = self.z0
+                else:
+                    raise ValueError("z0 must be provided if the system has already been prepared for MTS and has no z0 attribute")
+            else:
+                z0 = torch.tensor([self.system[-1].d_sensor*torch.cos(self.system[-1].theta_y*np.pi/180).item() + self.system[-1].origin[-1] + self.system[-1].shift[-1]]).cpu().detach().item()
+
+        self.z0 = z0
 
         nb_wavelengths = len(wavelengths) if hasattr(wavelengths, '__len__') else wavelengths.shape[0]
 
@@ -719,6 +1003,8 @@ class HSSystem:
             I = I / (M + 1e-10)
             # reshape data to a 2D image
             new_shape = np.flip(np.asarray(self.system[0].film_size)) # Flip
+
+            print("New shape : ", new_shape)
             if hasattr(I, 'value'):
                 I = I.reshape(new_shape)
             else:
@@ -731,10 +1017,10 @@ class HSSystem:
         if plot and (nb_wavelengths==3):
             flipped_array = np.flip(I_rendered_plot/I_rendered_plot.max(axis=(0,1))[np.newaxis, np.newaxis, :], axis=2)
             plt.imshow(flipped_array.value if hasattr(flipped_array, 'value') else flipped_array)
-            plt.title("RGB rendered with dO")
+            plt.title("RGB rendered with FROMAGE")
             plt.show()
         ax, fig = plt.subplots((nb_wavelengths+2)// 3, 3, figsize=(15, 5))
-        ax.suptitle("Rendered with dO")
+        ax.suptitle("Rendered with FROMAGE")
         for i in range(nb_wavelengths):
             fig.ravel()[i].set_title("Wavelength: " + str(float(wavelengths[i].value if hasattr(wavelengths[i], 'value') else wavelengths[i])) + " nm")
             if nb_wavelengths > 3:
@@ -756,7 +1042,7 @@ class HSSystem:
         return I_rendered
 
     def render_batch_based_on_saved_pos(self, big_uv = None, big_mask = None, texture = None, nb_rays=20, wavelengths = [656.2725, 587.5618, 486.1327],
-                                  z0=0):
+                                  z0=None):
         """
         Renders an image based on the saved ray positions and validity.
 
@@ -774,9 +1060,20 @@ class HSSystem:
         # create a dummy screen
         pixelsize = self.system[0].pixel_size # [mm]
 
+        if z0 is None:
+            if self.system[-1].mts_prepared:
+                if hasattr(self, 'z0'):
+                    z0 = self.z0
+                else:
+                    raise ValueError("z0 must be provided if the system has already been prepared for MTS and has no z0 attribute")
+            else:
+                z0 = torch.tensor([self.system[-1].d_sensor*torch.cos(self.system[-1].theta_y*np.pi/180).item() + self.system[-1].origin[-1] + self.system[-1].shift[-1]]).cpu().detach().item()
+
+        self.z0 = z0
+
         nb_wavelengths = len(wavelengths) if hasattr(wavelengths, '__len__') else wavelengths.shape[0]
 
-        texture_torch = torch.tensor(texture, dtype=torch.float32, device=self.device)
+        texture_torch = torch.tensor(texture, dtype=torch.float32, device=self.device) if not isinstance(texture, torch.Tensor) else texture.clone().detach().to(self.device).float()
         # texture_torch = torch.permute(texture_torch, (0, 2, 1, 3)) # Permute
         # texture_torch = texture_torch.flip(dims=[1]) # Flip
         texture_torch = texture_torch.rot90(1, dims=[1, 2])
@@ -814,7 +1111,7 @@ class HSSystem:
         return I_rendered
     
     def render_all_based_on_saved_pos(self, big_uv = None, big_mask = None, texture = None, nb_rays=20, wavelengths = [656.2725, 587.5618, 486.1327],
-                                  z0=0):
+                                  z0=None):
         """
         Renders an image based on the saved ray positions and validity.
 
@@ -832,9 +1129,20 @@ class HSSystem:
         # create a dummy screen
         pixelsize = self.system[0].pixel_size # [mm]
 
+        if z0 is None:
+            if self.system[-1].mts_prepared:
+                if hasattr(self, 'z0'):
+                    z0 = self.z0
+                else:
+                    raise ValueError("z0 must be provided if the system has already been prepared for MTS and has no z0 attribute")
+            else:
+                z0 = torch.tensor([self.system[-1].d_sensor*torch.cos(self.system[-1].theta_y*np.pi/180).item() + self.system[-1].origin[-1] + self.system[-1].shift[-1]]).cpu().detach().item()
+
+        self.z0 = z0
+
         nb_wavelengths = len(wavelengths) if hasattr(wavelengths, '__len__') else wavelengths.shape[0]
 
-        texture_torch = torch.tensor(texture, dtype=torch.float32, device=self.device)
+        texture_torch = torch.tensor(texture, dtype=torch.float32, device=self.device) if not isinstance(texture, torch.Tensor) else texture.clone().detach().float().to(self.device)
         # texture_torch = torch.permute(texture_torch, (0, 2, 1, 3)) # Permute
         # texture_torch = texture_torch.flip(dims=[1]) # Flip
         texture_torch = texture_torch.rot90(1, dims=[1, 2])
@@ -851,7 +1159,7 @@ class HSSystem:
         screen.update_texture_all(texture_torch.permute(0, 3, 1, 2))
 
         # multi-pass rendering by sampling the aperture
-        nb_cut = 4
+        nb_cut = min(4, nb_rays, big_uv.shape[1])
         I = 0
         for cut in range(nb_cut):
             Imid = screen.shading_all(big_uv[:, big_uv.shape[1]//nb_cut*cut:big_uv.shape[1]//nb_cut*(cut+1), :, :], big_mask[:, big_uv.shape[1]//nb_cut*cut:big_uv.shape[1]//nb_cut*(cut+1), :]) # [batchsize, nC, nb_rays, N]
@@ -886,7 +1194,15 @@ class HSSystem:
             offsets = [0 for i in range(self.size_system)]
 
         if z0 is None:
-            z0 = torch.tensor([self.system[-1].d_sensor*torch.cos(self.system[-1].theta_y*np.pi/180).item() + self.system[-1].origin[-1] + self.system[-1].shift[-1]]).cpu().detach().item()
+            if self.system[-1].mts_prepared:
+                if hasattr(self, 'z0'):
+                    z0 = self.z0
+                else:
+                    raise ValueError("z0 must be provided if the system has already been prepared for MTS and has no z0 attribute")
+            else:
+                z0 = torch.tensor([self.system[-1].d_sensor*torch.cos(self.system[-1].theta_y*np.pi/180).item() + self.system[-1].origin[-1] + self.system[-1].shift[-1]]).cpu().detach().item()
+        
+        self.z0 = z0
 
         # set a rendering image sensor, and call prepare_mts to prepare the lensgroup for rendering
         if not self.system[-1].mts_prepared:
@@ -907,7 +1223,24 @@ class HSSystem:
         if plot:
             self.plot_setup2D(with_sensor=False)
 
-        
+        if hasattr(self, 'use_one_arm'):
+            if self.use_one_arm:
+                if not hasattr(self, 'fullsystem'):
+                    self.fullsystem = [self.system[i] for i in range(len(self.system))]
+
+                if not hasattr(self, 'subsystem'):
+                    self.subsystem = [self.system[i] for i in range(self.mask_index+1, len(self.system))]
+
+                    # Should be a deepcopy, but i don't think it causes problems anyway
+                    self.subsystem[0].pixelsize = self.mask_pixelsize
+                    self.subsystem[0].film_size = self.mask.shape
+                
+                self.system = self.subsystem
+            else:
+                if hasattr(self, 'fullsystem'):
+                    self.system = self.fullsystem
+
+
         # create a dummy screen
         pixelsize = self.system[-1].pixel_size # [mm]
 
@@ -924,7 +1257,7 @@ class HSSystem:
             plt.imshow(subtexture if isinstance(subtexture, np.ndarray) else subtexture.value)
             plt.show()
 
-        texture_torch = torch.tensor(texture, dtype=torch.float32, device=self.device)
+        texture_torch = torch.tensor(texture, dtype=torch.float32, device=self.device) if not isinstance(texture, torch.Tensor) else texture.clone().detach().float().to(self.device)
         # texture_torch = torch.permute(texture_torch, (1,0,2)) # Permute
         # texture_torch = texture_torch.flip(dims=[0]) # Flip
         texture_torch = texture_torch.rot90(1, dims=[0, 1])
@@ -938,7 +1271,6 @@ class HSSystem:
             do.Transformation(torch.eye(3, dtype = torch.float32, device=self.device), torch.tensor([0, 0, z0], dtype=torch.float32, device=self.device)),
             texturesize * pixelsize, texture_torch, device=self.device
         )
-
         # render
         ray_counts_per_pixel = nb_rays.value if hasattr(nb_rays, 'value') else nb_rays
         numerical_aperture = numerical_aperture.value if hasattr(numerical_aperture, 'value') else numerical_aperture
@@ -957,7 +1289,13 @@ class HSSystem:
                 I_current, mask = self.render_single_back(wavelength, screen, numerical_aperture=numerical_aperture)
                 I = I + I_current
                 M = M + mask
+            # print("Max I : ", I.max(), "Min I : ", I.min(), "Unique I : ", I.unique())
             I = I / (M + 1e-10)
+            # print("Max M : ", M.float().max())
+            # print("Min M : ", M.float().min())
+            # print("Unique values in M : ", M.float().unique())
+            # print("Bin count in M : ", torch.bincount(M.int()))
+            # print("Max I after : ", I.max(), "Min I after : ", I.min(), "Unique I after : ", I.unique())
             # reshape data to a 2D image
             
             #print(I)
@@ -974,18 +1312,19 @@ class HSSystem:
         if plot and (nb_wavelengths==3):
             flipped_array = np.flip(I_rendered_plot/I_rendered_plot.max(axis=(0,1))[np.newaxis, np.newaxis, :], axis=2)
             plt.imshow(flipped_array.value if hasattr(flipped_array, 'value') else flipped_array)
-            plt.title("RGB rendered with dO")
+            plt.title("RGB rendered with FROMAGE")
             plt.show()
-        ax, fig = plt.subplots((nb_wavelengths+2)// 3, 3, figsize=(15, 5))
-        ax.suptitle("Rendered with dO")
-        for i in range(nb_wavelengths):
-            fig.ravel()[i].set_title("Wavelength: " + str(float(wavelengths[i].value if hasattr(wavelengths[i], 'value') else wavelengths[i])) + " nm")
-            if nb_wavelengths > 3:
-                fig[i//3, i % 3].imshow(I_rendered_plot[:,:,i].value if hasattr(I_rendered_plot[:,:,i], 'value') else I_rendered_plot[:,:,i])
-            else:
-                fig[i].imshow(I_rendered_plot[:,:,i].value if hasattr(I_rendered_plot[:,:,i], 'value') else I_rendered_plot[:,:,i])
-            if save and self.save_dir is not None:
-                plt.imsave(os.path.join(self.save_dir, f"rendered_{wavelengths[i]}.png"), I_rendered_plot[:,:,i].value if hasattr(I_rendered_plot[:,:,i], 'value') else I_rendered_plot[:,:,i])
+        if plot or save:
+            ax, fig = plt.subplots((nb_wavelengths+2)// 3, 3, figsize=(15, 5))
+            ax.suptitle("Rendered with FROMAGE")
+            for i in range(nb_wavelengths):
+                fig.ravel()[i].set_title("Wavelength: " + str(float(wavelengths[i].value if hasattr(wavelengths[i], 'value') else wavelengths[i])) + " nm")
+                if nb_wavelengths > 3:
+                    fig[i//3, i % 3].imshow(I_rendered_plot[:,:,i].value if hasattr(I_rendered_plot[:,:,i], 'value') else I_rendered_plot[:,:,i])
+                else:
+                    fig[i].imshow(I_rendered_plot[:,:,i].value if hasattr(I_rendered_plot[:,:,i], 'value') else I_rendered_plot[:,:,i])
+                if save and self.save_dir is not None:
+                    plt.imsave(os.path.join(self.save_dir, f"rendered_{wavelengths[i]}.png"), I_rendered_plot[:,:,i].value if hasattr(I_rendered_plot[:,:,i], 'value') else I_rendered_plot[:,:,i])
         if plot:
             plt.show()
             plt.imshow(np.sum(I_rendered_plot.value if hasattr(I_rendered_plot, 'value') else I_rendered_plot, axis=2))
@@ -1037,6 +1376,7 @@ class HSSystem:
             d = torch.Tensor(d).float() if type(d) == np.ndarray else d.float()
 
         # Normalize the direction vectors
+
         d = d/torch.norm(d, p=2, dim=1)[:, None]
 
         return do.Ray(o, d, wavelength, device=self.device)
@@ -1088,6 +1428,7 @@ class HSSystem:
         wavelength = torch.Tensor([wavelength]).float().to(self.device)
 
         ray = self.sample_rays_pos(wavelength, x_pos, y_pos, z_pos, d = d, angles=angles)
+        # print("Ray: ", ray)
         # # Plot the position of the rays when they arrive on the first lens
         # pos = ray(torch.tensor([self.system[0].surfaces[0].d]))
         # if show_res:
@@ -1126,11 +1467,11 @@ class HSSystem:
         else:
             ps = self.system[-1].trace_to_sensor(ray, ignore_invalid=True)
 
-        if not show_res:
-            plt.close()
+        #if not show_res:
+        #    plt.close()
         return ps[...,:2]
     
-    def trace_through_system(self, nb_centric_circles, source_pos, max_angle, angles=[[0, 0]], wavelength = 520, d = None, ignore_invalid = False):
+    def trace_through_system(self, nb_centric_circles = 1, source_pos = [0, 0], max_angle = 1., angles=[[0, 0]], wavelength = 520, d = None, ignore_invalid = False, ray = None):
         """
         Traces rays through the lens system except the last optical element starting from a hexapolar source position.
 
@@ -1142,6 +1483,7 @@ class HSSystem:
             wavelength (int): Wavelength of the rays in nanometers (default: 550)
             d (ndarray, optional): Direction of the rays. Defaults to None.
             ignore_invalid (bool): Flag indicating whether to ignore invalid rays (default: False)
+            ray (do.Ray, optional): Ray object containing the origin and direction of the rays. If None, rays will be sampled based on the source position and angles. Defaults to None.
 
         Returns:
             ray (array): Ray object containing the origin and direction of the rays after tracing through the lens system.
@@ -1155,11 +1497,14 @@ class HSSystem:
 
         if d is None:
             d = self.extract_hexapolar_dir(nb_centric_circles, source_pos, max_angle) 
-        ray = self.sample_rays_pos(wavelength, x_pos = source_pos[0], y_pos = source_pos[1], z_pos = 0., d = d, angles=angles)
-
+        if ray is None:
+            ray = self.sample_rays_pos(wavelength, x_pos = source_pos[0], y_pos = source_pos[1], z_pos = 0., d = d, angles=angles)
+        #print("Ray 0: ", ray)
         # Trace rays through each lens in the system
         for i, lens in enumerate(self.system[:-1]):
             ray, valid = lens.trace(ray)
+            #print("Ray ", i+1, ": ", ray)
+            #print("Valid: ", valid)
             if not ignore_invalid:
                 ray.o = ray.o[valid, :]
                 ray.d = ray.d[valid, :]
@@ -1180,21 +1525,27 @@ class HSSystem:
         Returns:
             numpy.ndarray: The spot diagram coordinates.
         """
-        ray = self.system[0].sample_ray(wavelength, M=nb_pixels, R=nb_pixels*size_pixel/2, sampling='grid')
+        #ray = self.system[0].sample_ray(wavelength, M=nb_pixels, R=nb_pixels*size_pixel/2, sampling='grid')
 
         # CASSI mesh 
-        x, y = torch.meshgrid(
-            torch.arange(-(nb_pixels-1)*size_pixel/2, (nb_pixels+1)*size_pixel/2, size_pixel, device=self.device),
-            torch.arange(-(nb_pixels-1)*size_pixel/2, (nb_pixels+1)*size_pixel/2, size_pixel, device=self.device),
-            indexing='xy' # ij in original code
-        )
+        # x, y = torch.meshgrid(
+        #     torch.arange(-(nb_pixels-1)*size_pixel/2, (nb_pixels+1)*size_pixel/2, size_pixel, device=self.device),
+        #     torch.arange(-(nb_pixels-1)*size_pixel/2, (nb_pixels+1)*size_pixel/2, size_pixel, device=self.device),
+        #     indexing='xy' # ij in original code
+        # )
 
-        x, y = torch.meshgrid(
-            torch.linspace(-2.5, 2.5, nb_pts_x, device=self.device),
-            torch.linspace(-2.5, 2.5, nb_pts_y, device=self.device),
+        if isinstance(size_pixel, list):
+             x, y = torch.meshgrid(
+            torch.linspace(-size_pixel[0]/2, size_pixel[0]/2, nb_pts_x, device=self.device),
+            torch.linspace(-size_pixel[1]/2, size_pixel[1]/2, nb_pts_y, device=self.device),
             indexing = 'xy'
-        )
-
+            )
+        else:
+            x, y = torch.meshgrid(
+                torch.linspace(-2.5, 2.5, nb_pts_x, device=self.device),
+                torch.linspace(-2.5, 2.5, nb_pts_y, device=self.device),
+                indexing = 'xy'
+            )
         d = torch.zeros((1,1,3), device=self.device)
         d[0,0,-1] = 1
         d = d.repeat(x.shape[0], x.shape[1], 1)
@@ -1203,10 +1554,11 @@ class HSSystem:
             np.save(self.save_dir + "grid.npy", np.stack((x.cpu().detach().numpy().flatten(),y.cpu().detach().numpy().flatten()), axis=-1))
 
         o = torch.stack((x,y,torch.zeros_like(x, device=self.device)), axis=2)
-        ray.o = o
-        ray.d = d
+        ray = do.Ray(o, d, wavelength, device=self.device)
         for i, lens in enumerate(self.system[:-1]):
             ray, valid = lens.trace(ray)
+            # print("Ray o: ", ray.o)
+            # print("Ray d: ", ray.d)
         ps = self.system[-1].trace_to_sensor(ray)
  
         ps = ps.cpu().detach().numpy()
@@ -1229,6 +1581,7 @@ class HSSystem:
         ax = fig.add_subplot(111)
         plt.rcParams['text.usetex'] = True
         plt.rcParams['font.family'] = 'serif'
+        colors = plt.get_cmap('tab10').colors
         for w_id, w in enumerate(wavelengths):
             ps = self.plot_spot_diagram(w, nb_pixels, size_pixel, show=False, nb_pts_x=3, nb_pts_y=3)
 
@@ -1247,44 +1600,55 @@ class HSSystem:
             ps[..., 1] += shift[1]
 
             ps = self.plot_spot_diagram(w, nb_pixels, size_pixel, show=False, nb_pts_x=20, nb_pts_y=3)
+            if len(wavelengths) <= 3:
+                if w_id==0:
+                    for i in range(3):
+                        plt.plot(ps[i*20:(i+1)*20,0], ps[i*20:(i+1)*20,1], color='b', label = '_nolegend_')
+                elif w_id==1:
+                    for i in range(3):
+                        plt.plot(ps[i*20:(i+1)*20,0], ps[i*20:(i+1)*20,1], color='g', label = '_nolegend_')
+                elif w_id==2:
+                    for i in range(3):
+                        plt.plot(ps[i*20:(i+1)*20,0], ps[i*20:(i+1)*20,1], color='r', label = '_nolegend_')
+            else:
+                for i in range(3):
+                    plt.plot(ps[i*20:(i+1)*20,0], ps[i*20:(i+1)*20,1], color=colors[w_id], label = '_nolegend_')
 
-            if w_id==0:
-                for i in range(3):
-                    plt.plot(ps[i*20:(i+1)*20,0], ps[i*20:(i+1)*20,1], color='b', label = '_nolegend_')
-            elif w_id==1:
-                for i in range(3):
-                    plt.plot(ps[i*20:(i+1)*20,0], ps[i*20:(i+1)*20,1], color='g', label = '_nolegend_')
-            elif w_id==2:
-                for i in range(3):
-                    plt.plot(ps[i*20:(i+1)*20,0], ps[i*20:(i+1)*20,1], color='r', label = '_nolegend_')
-            
             ps = self.plot_spot_diagram(w, nb_pixels, size_pixel, show=False, nb_pts_x=3, nb_pts_y=20)
-            if w_id==0:
+            if len(wavelengths) <= 3:
+                if w_id==0:
+                    for i in range(3):
+                        plt.plot(ps[i::3,0], ps[i::3,1], color='b', label = '_nolegend_')
+                elif w_id==1:
+                    for i in range(3):
+                        plt.plot(ps[i::3,0], ps[i::3,1], color='g', label = '_nolegend_')
+                elif w_id==2:
+                    for i in range(3):
+                        plt.plot(ps[i::3,0], ps[i::3,1], color='r', label = '_nolegend_')
+            else:
                 for i in range(3):
-                    plt.plot(ps[i::3,0], ps[i::3,1], color='b', label = '_nolegend_')
-            elif w_id==1:
-                for i in range(3):
-                    plt.plot(ps[i::3,0], ps[i::3,1], color='g', label = '_nolegend_')
-            elif w_id==2:
-                for i in range(3):
-                    plt.plot(ps[i::3,0], ps[i::3,1], color='r', label = '_nolegend_')
+                    plt.plot(ps[i::3,0], ps[i::3,1], color = colors[w_id], label = '_nolegend_')
             
         ps_return = []
         for w_id, w in enumerate(wavelengths):
             ps = self.plot_spot_diagram(w, nb_pixels, size_pixel, show=False, nb_pts_x=3, nb_pts_y=3)
 
-            if w_id==0:
-                plt.scatter(ps[...,0], ps[...,1], color='b')
-            elif w_id==1:
-                plt.scatter(ps[...,0], ps[...,1], color='g')
-            elif w_id==2:
-                plt.scatter(ps[...,0], ps[...,1], color='r')
+            if len(wavelengths) <= 3:
+                if w_id==0:
+                    plt.scatter(ps[...,0], ps[...,1], color='b', label=f'{w:.2f} nm')
+                elif w_id==1:
+                    plt.scatter(ps[...,0], ps[...,1], color='g', label=f'{w:.2f} nm')
+                elif w_id==2:
+                    plt.scatter(ps[...,0], ps[...,1], color='r', label=f'{w:.2f} nm')
+            else:
+                plt.scatter(ps[...,0], ps[...,1], color = colors[w_id], label=f'{w:.2f} nm')
             ps_return.append(ps)
         plt.xticks([-3, -2, -1, 0, 1, 2, 3])
         plt.yticks([-2, -1, 0, 1, 2])
         ax.tick_params(axis='both', which='major', width=5/2.5, length=20/2.5)
         plt.grid(True)
-        plt.legend([f'{wavelengths[0]} nm', f'{wavelengths[1]} nm', f'{wavelengths[2]} nm'])
+        #plt.legend([f'{wavelengths[0]} nm', f'{wavelengths[1]} nm', f'{wavelengths[2]} nm'])
+        plt.legend()
         if self.save_dir is not None:
             plt.savefig(self.save_dir + "spotdiagram.svg", format="svg", bbox_inches='tight', pad_inches = 0)
         plt.show()
@@ -1295,7 +1659,7 @@ class HSSystem:
         Plot the setup in a combined figure.
 
         Args:
-            with_sensor (bool, optional): Whether to include the sensor in the plot. Defaults to False.
+            with_sensor (bool, optional): Whether to include the sensors of each optical element in the plot. Defaults to False.
 
         Returns:
             fig (matplotlib.figure.Figure): The generated figure object.
@@ -1362,19 +1726,23 @@ class HSSystem:
         
         return ax, fig
     
-    def plot_setup3D(self, with_sensor=False, show = True):
+    def plot_setup3D(self, with_sensor=False, show = True, plotter=None):
         # Create a figure and axes for the plot
         block = []
         block_outline = []
 
         thinlens_inds = []
+
+        blackbox_plane_inds = []
         
         cnt = 0
         # Plot the setup of each lens in 2D
         for i, lens in enumerate(self.system[:-1]):
             block = lens.plot_setup3D(block = block, with_sensor=with_sensor)
-            block_outline = lens.plot_frame3D(block = block_outline)
-
+            try:
+                block_outline = lens.plot_frame3D(block = block_outline)
+            except ValueError:
+                pass
             for s in lens.surfaces:
                 if isinstance(s, do.ThinLenslet):
                     thinlens_inds.append(cnt+1)
@@ -1382,6 +1750,11 @@ class HSSystem:
                     continue
                 elif isinstance(s, do.ThinLens):
                     thinlens_inds.append(cnt)
+                elif isinstance(s, do.Blackbox):
+                    blackbox_plane_inds.append(cnt+3)
+                    blackbox_plane_inds.append(cnt+4)
+                    cnt += 3
+                    continue
                 cnt += 1
         
         # Plot the mask position
@@ -1392,7 +1765,10 @@ class HSSystem:
 
         # Plot the setup of the last lens with the sensor
         block = self.system[-1].plot_setup3D(block = block, with_sensor=True)
-        block_outline = self.system[-1].plot_frame3D(block = block_outline)
+        try :
+            block_outline = self.system[-1].plot_frame3D(block = block_outline)
+        except ValueError:
+            pass
 
         for s in self.system[-1].surfaces:
             if isinstance(s, do.ThinLenslet):
@@ -1401,17 +1777,27 @@ class HSSystem:
                 continue
             elif isinstance(s, do.ThinLens):
                 thinlens_inds.append(cnt)
+            elif isinstance(s, do.Blackbox):
+                blackbox_plane_inds.append(cnt+3)
+                blackbox_plane_inds.append(cnt+4)
+                cnt += 3
+                continue
             cnt += 1
 
         blocks = pv.MultiBlock(block)
-
-        pl = pv.Plotter()
+        
+        if plotter is None:
+            pl = pv.Plotter()
+        else:
+            pl = plotter
 
         actor, mapper = pl.add_composite(blocks)
         if hasattr(self, 'mask') and self.mask is not None:
             mapper.block_attr[n_mask+2].color = 'r'  # Set the color of the mask to red
         for t_i in thinlens_inds:
             mapper.block_attr[t_i+1].color = 'purple'
+        for b_i in blackbox_plane_inds:
+            mapper.block_attr[b_i].color = 'orange'
         mapper.block_attr[len(block)].color = 'k'  # Set the color of the detector to black
         pl.add_composite(pv.MultiBlock(block_outline))
 
@@ -1424,7 +1810,7 @@ class HSSystem:
 
         return pl
 
-    def compare_wavelength_trace_3D(self, nb_centric_circles, list_source_pos, max_angle, wavelengths, linewidth = 1.0, plotter=None, colors=None, show = True):
+    def compare_wavelength_trace_3D(self, nb_centric_circles, list_source_pos, max_angle, wavelengths, linewidth = 1.0, plotter=None, colors=None, show = True, keep_invalid = True):
         """
         Compare the positions of rays traced from different source positions and wavelengths.
         Parameters:
@@ -1442,23 +1828,35 @@ class HSSystem:
             colors = ['b-' for i in range(len(wavelengths))]
 
         for ind, source_pos in enumerate(list_source_pos):
-            d = self.extract_hexapolar_dir(nb_centric_circles, source_pos, max_angle) 
+            d = self.extract_hexapolar_dir(nb_centric_circles, source_pos, max_angle)
+            # d[..., 0] = 0.
+            # d[..., 1] = 0.
+            # d[..., 2] = 1.
             for w_id, w in enumerate(wavelengths):
                 wavelength = torch.Tensor([w]).float().to(self.device)
 
                 ray = self.sample_rays_pos(wavelength, source_pos[0], source_pos[1], 0., d = d, angles = None)
-                
+                valid_all = torch.ones(ray.o.shape[0], dtype=torch.bool, device=self.device)
                 # Trace rays through each lens in the system
                 for i, lens in enumerate(self.system[:-1]):
                     #print("\nLens: ", i, len(self.system))
                     ray, valid, oss_mid = lens.trace_r(ray)
+                    valid_all = valid_all & valid
+                    indices = [ind for ind in range(len(valid_all)) if not valid_all[ind]]
+                    if i > 0:
+                        for index in sorted(indices, reverse=True):
+                            oss_mid.pop(index)
                     lens.add_lines_to_plotter_from_oss(oss_mid, plotter, colors[w_id], linewidth)
-
-                    ray.o = ray.o[valid, :]
-                    ray.d = ray.d[valid, :]
+                    
+                    if not keep_invalid:
+                        ray.o = ray.o[valid, :]
+                        ray.d = ray.d[valid, :]
                 
                 # Trace rays to the sensor
                 ps, oss_final = self.system[-1].trace_to_sensor_r(ray, ignore_invalid=True)
+                indices = [ind for ind in range(len(valid_all)) if not valid_all[ind]]
+                for index in sorted(indices, reverse=True):
+                    oss_final.pop(index)
                 self.system[-1].add_lines_to_plotter_from_oss(oss_final, plotter, colors[w_id], linewidth)
         
         plotter.show_axes()
@@ -1524,11 +1922,10 @@ class HSSystem:
             plt.title(f'Spot diagram at {w.int().item()}nm')
             plt.xlabel('x [mm]')
             plt.ylabel('y [mm]')
-            plt.legend(['dO', 'Zemax'])
+            plt.legend(['FROMAGE', 'Zemax'])
             if self.save_dir is not None:
                 plt.savefig(self.save_dir + f'spot_diagram_{w.int().item()}nm.svg', format='svg')
             field_test = y_field.reshape((int(np.sqrt(x_real.shape).item()), int(np.sqrt(x_real.shape).item()))).numpy()
-
             diff = np.linalg.norm(ps - prop_ref, axis=-1).reshape((int(np.sqrt(x_real.shape).item()), int(np.sqrt(x_real.shape).item())))
             diff = np.rot90(diff, k=1, axes=(0, 1))
             list_diff.append(diff)
@@ -1585,11 +1982,12 @@ class HSSystem:
                 plt.savefig(self.save_dir + f'distortion_map_wrt_field_{w.int().item()}nm.svg', format='svg', bbox_inches = 'tight', pad_inches = 0)
         print(f"Diff min: {list_diff.min()} diff max: {list_diff.max()}")
         plt.show()
-        return mean_diff
+        return list_diff, list_diff_field
 
     def get_mapping_scene_detector(self, wavelengths, shape_scene = [512, 512]):
         """
         Create the mapping cube from the scene to the detector for a given set of wavelengths.
+        Mapping_cube is of shape (shape_scene[0], shape_scene[1], nb_wavelengths, 2), and mapping_cube[i,j,k,:] is the pixel position in the plane of the detector reached by a ray traced from the voxel [i,j,k] in the plane of the scene
 
         Args:
             wavelengths (list): The wavelengths to consider.
@@ -1602,9 +2000,18 @@ class HSSystem:
         for i, shape in enumerate(shape_scene):
             if hasattr(shape, 'value'):
                 shape_scene[i] = shape.value
+        
+        if self.system[-1].mts_prepared :
+            film_size = torch.tensor(self.system[0].film_size, device=self.device)
+            pixel_size_0 = self.system[-1].pixel_size
+            pixel_size_1 = self.system[0].pixel_size
+        else:
+            film_size = torch.tensor(self.system[-1].film_size, device=self.device)
+            pixel_size_0 = self.system[0].pixel_size
+            pixel_size_1 = self.system[-1].pixel_size
 
-        x_field = torch.linspace(-1/2, 1/2, shape_scene[0], dtype=torch.float32,  device=self.device)*shape_scene[0]*self.system[-1].pixel_size
-        y_field = torch.linspace(-1/2, 1/2, shape_scene[1], dtype=torch.float32, device=self.device)*shape_scene[1]*self.system[-1].pixel_size
+        x_field = torch.linspace(-1/2, 1/2, shape_scene[0], dtype=torch.float32,  device=self.device)*shape_scene[0]*pixel_size_0
+        y_field = torch.linspace(-1/2, 1/2, shape_scene[1], dtype=torch.float32, device=self.device)*shape_scene[1]*pixel_size_0
         x, y = torch.meshgrid(x_field, y_field, indexing='xy')  # 'xy' to match numpy original meshgrid
 
         o = torch.stack((x, y, torch.zeros_like(x, dtype=torch.float32, device=self.device)), dim=-1).float()
@@ -1614,13 +2021,13 @@ class HSSystem:
                         
         mapping_cube = torch.zeros((shape_scene[0], shape_scene[1], len(wavelengths) if not hasattr(wavelengths, 'value') else len(wavelengths.value), 2), device=self.device, dtype=torch.int)
 
-        film_size = torch.tensor(self.system[-1].film_size, device=self.device)
+        
         for w_id, w in enumerate(wavelengths.value if hasattr(wavelengths, 'value') else wavelengths):
             ray = do.Ray(o, d, w, device=self.device)
             for i, lens in enumerate(self.system[:-1]):
                 ray, valid = lens.trace(ray)
             ps = self.system[-1].trace_to_sensor(ray)
-            ps = (ps[:, :2]/self.system[-1].pixel_size + film_size[None, :]//2).flip(1).reshape(shape_scene[0], shape_scene[1], 2) # Flip because x, y -> column, line
+            ps = (ps[:, :2]/pixel_size_1 + film_size[None, :]//2).flip(1).reshape(shape_scene[0], shape_scene[1], 2) # Flip because x, y -> column, line
             ps = torch.stack((torch.clamp(ps[..., 0], min=0, max=self.system[-1].film_size[1]-1), torch.clamp(ps[..., 1], min=0, max=self.system[-1].film_size[0]-1)), dim=-1)
             mapping_cube[:, :, w_id, :] = ps.int()
 
@@ -1711,7 +2118,7 @@ class HSSystem:
             results_pos[w, :] = ps[...,:2]
         return results_pos, torch.mul(results_pos, 1/self.system[-1].pixel_size).flip(1) # Flip because x, y -> column, line
 
-    def compare_positions_trace(self, nb_centric_circles, list_source_pos, max_angle, wavelength, colors=None):
+    def compare_positions_trace(self, nb_centric_circles, list_source_pos, max_angle, wavelength, d=None, colors=None):
         """
         Compare the positions of rays traced from different source positions.
         Parameters:
@@ -1727,8 +2134,13 @@ class HSSystem:
         if colors is None:
             colors = ['b-' for i in range(len(list_source_pos))]
         ax, fig = None, None
+        if d is None:
+            generate_d = True
+        else:
+            generate_d = False
         for ind, source_pos in enumerate(list_source_pos):
-            d = self.extract_hexapolar_dir(nb_centric_circles, source_pos, max_angle) 
+            if generate_d :
+                d = self.extract_hexapolar_dir(nb_centric_circles, source_pos, max_angle)
 
             wavelength = torch.Tensor([wavelength]).float().to(self.device)
 
@@ -1745,7 +2157,8 @@ class HSSystem:
                 ray.d = ray.d[valid, :]
             
             # Trace rays to the sensor
-            ps, oss_final = self.system[-1].trace_to_sensor_r(ray, ignore_invalid=True)
+            ps, oss_final = self.system[-1].trace_to_sensor_r(ray, ignore_invalid=False)
+            print("ps final: ", ps)
             oss[-1] = oss_final
             ax, fig = self.plot_setup_with_rays(oss, ax=ax, fig=fig, show=False, color=colors[ind])
             #print(oss)
@@ -1753,7 +2166,7 @@ class HSSystem:
             fig.savefig(os.path.join(self.save_dir, "setup_with_rays.svg"), format="svg")
         plt.show()
 
-    def compare_wavelength_trace(self, nb_centric_circles, list_source_pos, max_angle, wavelengths, colors=None, linewidth=1.0):
+    def compare_wavelength_trace(self, nb_centric_circles, list_source_pos, max_angle, wavelengths, ax = None, fig = None, colors=None, linewidth=1.0, keep_invalid = True, show=True):
         """
         Compare the wavelength trace for different wavelengths.
         Args:
@@ -1770,34 +2183,49 @@ class HSSystem:
         if colors is None:
             colors = ['b-' for i in range(len(wavelengths))]
         colors = colors[::-1]
-        ax, fig = None, None
+
+        wavelengths_used = wavelengths.flip(0) if hasattr(wavelengths, 'flip') else wavelengths[::-1]
+
         for ind, source_pos in enumerate(list_source_pos):
             d = self.extract_hexapolar_dir(nb_centric_circles, source_pos, max_angle) 
-            for w_id, w in enumerate(wavelengths[::-1]):
+            for w_id, w in enumerate(wavelengths_used):
                 wavelength = torch.Tensor([w]).float().to(self.device)
 
                 ray = self.sample_rays_pos(wavelength, source_pos[0], source_pos[1], 0., d = d, angles=None)
                 
-                oss = [0 for i in range(self.size_system)]
+                oss = [0 for i in range(len(self.system))]
 
+                valid_all = torch.ones(ray.o.shape[0], dtype=torch.bool, device=self.device)
                 # Trace rays through each lens in the system
                 for i, lens in enumerate(self.system[:-1]):
                     #print("\nLens: ", i, len(self.system))
                     ray, valid, oss_mid = lens.trace_r(ray)
+                    valid_all = valid_all & valid
+                    indices = [ind for ind in range(len(valid_all)) if not valid_all[ind]]
+                    if i > 0:
+                        for index in sorted(indices, reverse=True):
+                            oss_mid.pop(index)
                     oss[i] = oss_mid
+                    
+                    if not keep_invalid:
+                        ray.o = ray.o[valid, :]
+                        ray.d = ray.d[valid, :]
 
-                    ray.o = ray.o[valid, :]
-                    ray.d = ray.d[valid, :]
-                
+                                
                 # Trace rays to the sensor
                 ps, oss_final = self.system[-1].trace_to_sensor_r(ray, ignore_invalid=True)
+                indices = [ind for ind in range(len(valid_all)) if not valid_all[ind]]
+                for index in sorted(indices, reverse=True):
+                    oss_final.pop(index)
                 oss[-1] = oss_final
                 ax, fig = self.plot_setup_with_rays(oss, ax=ax, fig=fig, show=False, plot_setup = (ax is None), color=colors[w_id], linewidth=linewidth)
                 if self.save_dir is not None:
                     fig.savefig(os.path.join(self.save_dir, "setup_with_rays.svg"), format="svg")
             if ind ==0:
-                plt.legend([f"{w:.0f} nm" for w in wavelengths[::-1]], labelcolor=[color.replace('-','') for color in colors])
-        plt.show()
+                plt.legend([f"{w:.0f} nm" for w in wavelengths_used], labelcolor=[color.replace('-','') for color in colors])
+        if show:
+            plt.show()
+        return fig, ax
 
     def trace_psf(self, nb_centric_circles, source_pos, max_angle, wavelength):
         """
@@ -1819,7 +2247,7 @@ class HSSystem:
 
         return ps
         
-    def plot_psf(self, nb_centric_circles, source_pos, max_angle, wavelength, show_rays = False, show_res = False):
+    def plot_psf(self, nb_centric_circles, source_pos, max_angle, wavelength, show_rays = False, show_res = False, show=True, fig=None):
         """
         Plot the point spread function (PSF) for a given set of parameters.
         Args:
@@ -1835,7 +2263,10 @@ class HSSystem:
 
         if source_pos.ndim == 1:
             source_pos = source_pos.reshape(1, 2)
-            fig, ax = plt.subplots()
+            if fig is None:
+                fig, ax = plt.subplots()
+            else:
+                ax = fig.add_subplot(111)
             fig_histo, ax_histo = plt.subplots()
         else:
             fig, ax = plt.subplots((len(source_pos)+3)//4, 4)
@@ -1865,16 +2296,19 @@ class HSSystem:
             fm.canvas.figure = fig
             fig.canvas = fm.canvas
             if source_pos.shape[0] == 1:
-                ax.scatter(ps_plot[..., 1], ps_plot[...,0], s=0.1)
+                ax.scatter(ps_plot[..., 0], ps_plot[...,1], s=0.1)
+                ax.set_title("Spot Diagram", fontsize=12, fontweight='bold')
+                ax.set_xlabel("X (mm)")
+                ax.set_ylabel("Y (mm)")
             else:
                 if source_pos.shape[0] > 4:
-                    ax[i//4, i%4].scatter(ps_plot[..., 1], ps_plot[...,0], s=0.1)
+                    ax[i//4, i%4].scatter(ps_plot[..., 0], ps_plot[...,1], s=0.1)
                     ax[i//4, i%4].set_aspect('equal')
                     ax[i//4, i%4].set_title(f"Source: {pos}mm")
                     ax[i//4, i%4].set_xlabel('x [mm]')
                     ax[i//4, i%4].set_ylabel('y [mm]')
                 else:
-                    ax[i].scatter(ps_plot[..., 1], ps_plot[...,0], s=0.1)
+                    ax[i].scatter(ps_plot[..., 0], ps_plot[...,1], s=0.1)
                     ax[i].set_aspect('equal')
                     ax[i].set_title(f"Source: {pos}mm")
                     ax[i].set_xlabel('x [mm]')
@@ -1888,25 +2322,25 @@ class HSSystem:
             fm_histo.canvas.figure = fig_histo
             fig_histo.canvas = fm_histo.canvas
             if source_pos.shape[0] == 1:
-                ax_histo.hist2d(ps_plot[...,1], ps_plot[...,0], bins=11)
+                ax_histo.hist2d(ps_plot[...,0], ps_plot[...,1], bins=11)
                 ax_histo.axis('equal')
             else:
                 if source_pos.shape[0] > 4:
-                    ax_histo[i//4, i%4].hist2d(ps_plot[...,1], ps_plot[...,0], bins=11)
+                    ax_histo[i//4, i%4].hist2d(ps_plot[...,0], ps_plot[...,1], bins=11)
                     ax_histo[i//4, i%4].set_aspect('equal')
                     ax_histo[i//4, i%4].set_title(f"Source: {pos}mm")
                 else:
-                    ax_histo[i].hist2d(ps_plot[...,1], ps_plot[...,0], bins=11)
+                    ax_histo[i].hist2d(ps_plot[...,0], ps_plot[...,1], bins=11)
                     ax_histo[i].set_aspect('equal')
                     ax_histo[i].set_title(f"Source: {pos}mm")
 
             plt.close()
+        if show:
+            # fig.show()
+            # fig_histo.show()
 
-        fig.show()
-        fig_histo.show()
-
-        # Block execution until all figures are closed
-        plt.show()
+            # Block execution until all figures are closed
+            plt.show()
 
         if source_pos.shape[0] == 1:
             return ps_plot[...,:2]
@@ -1946,7 +2380,7 @@ class HSSystem:
             hist_zemax /= hist_zemax.sum()
             # ax, fig = plt.subplots(2, 2, figsize=(10, 5))
             # fig[0,0].imshow(hist_ps.reshape(kernel_size, kernel_size), origin='lower', interpolation='nearest')
-            # fig[0,0].set_title('dO')
+            # fig[0,0].set_title('FROMAGE')
             # fig[0,1].imshow(hist_zemax.reshape(kernel_size, kernel_size), origin='lower', interpolation='nearest')
             # fig[0,1].set_title('Zemax')
             # fig[1,0].scatter(ps[..., 1], ps[...,0], s=0.1)
@@ -1955,6 +2389,12 @@ class HSSystem:
             # fig[1,1].set_aspect('equal')
             ax, fig = plt.subplots(2, 1, figsize=(32/2, 18/2), dpi=120)
             #fig[0].scatter(ps[..., 1], ps[...,0], s=2.5)
+            # ps[..., 0] = ps[..., 0] - centroid_ps[0]
+            # ps_zemax[..., 0] = ps_zemax[..., 0] - centroid_zemax[0]
+            # ps[..., 1] = ps[..., 1] - centroid_ps[1]
+            # ps_zemax[..., 1] = ps_zemax[..., 1] - centroid_zemax[1]
+            #ps = ps - centroid_ps
+            #ps_zemax = ps_zemax - centroid_zemax
             fig[0].scatter(ps[..., 0], ps[...,1], s=2.5/(4*4))
             fig[0].set_aspect('equal', adjustable='box')
             fig[0].set_ylabel('y [mm]')
@@ -1977,9 +2417,9 @@ class HSSystem:
             y_center0 = (ylims0[0]+ylims0[1])/2
             xlims0 = fig[0].get_xlim()
             x_center0 = (xlims0[0]+xlims0[1])/2
-            ylims1 = fig[0].get_ylim()
+            ylims1 = fig[1].get_ylim()
             y_center1 = (ylims1[0]+ylims1[1])/2
-            xlims1 = fig[0].get_xlim()
+            xlims1 = fig[1].get_xlim()
             x_center1 = (xlims1[0]+xlims1[1])/2
             ylims = (min(ylims0[0], ylims1[0]), max(ylims0[1], ylims1[1]))
             xlims = (min(xlims0[0], xlims1[0]), max(xlims0[1], xlims1[1]))
@@ -1992,15 +2432,23 @@ class HSSystem:
             #if k <= 2 or k==5:
             #    y_center1 += 0.0025
 
-            fig[0].set_ylabel('dO', fontsize = 70/2)
+            fig[0].set_ylabel('FROMAGE', fontsize = 70/2)
             fig[1].set_ylabel('Zemax', fontsize = 70/2)
-            fig[0].set_ylim((y_center0-d_max*1.5, y_center0+d_max*1.5))
-            fig[0].set_xlim((x_center0-d_max*1.5, x_center0+d_max*1.5))
-            fig[1].set_ylim((y_center1-d_max*1.5, y_center1+d_max*1.5))
-            fig[1].set_xlim((x_center1-d_max*1.5, x_center1+d_max*1.5))
+            fig[0].set_ylim((y_center0-d_max*1.2, y_center0+d_max*1.2))
+            fig[0].set_xlim((x_center0-d_max*1.2, x_center0+d_max*1.2))
+            fig[1].set_ylim((y_center1-d_max*1.2, y_center1+d_max*1.2))
+            fig[1].set_xlim((x_center1-d_max*1.2, x_center1+d_max*1.2))
 
             rms_ps = torch.sqrt(torch.mean((ps - centroid_ps)**2))*1000
+            #rms_ps = torch.sqrt(torch.mean((ps)**2))*1000
             rms_zemax = torch.sqrt(torch.mean((ps_zemax- centroid_zemax)**2))*1000
+            #rms_zemax = torch.sqrt(torch.mean((ps_zemax)**2))*1000
+
+            def calculate_airy_radius(wavelength, max_angle):
+                na = max_angle * np.pi / 180.
+                return 1.22 * wavelength * 1e-9 / (2*na) * 1e6  # in µm
+
+            airy_radius = calculate_airy_radius(params[k][1], max_angle)
 
 
             def add_interval(ax, xdata, ydata, caps="||"):
@@ -2035,14 +2483,22 @@ class HSSystem:
                     edgecolor='black',linestyle='dotted',linewidth=3., fill=False)
             fig[0].add_patch(circle_ps)
 
+            airy_ps = patches.Circle((centroid_ps[0].item(), centroid_ps[1].item()), radius=airy_radius/1000,facecolor=None,
+                    edgecolor='red',linestyle='dashed',linewidth=3., fill=False)
+            fig[0].add_patch(airy_ps)
+
             
-            add_interval(fig[0], [fig[0].get_xlim()[0]+2*d_max*1.5*0.95 - pixel_size, fig[0].get_xlim()[0]+2*d_max*1.5*0.95], [fig[0].get_ylim()[0] + 2*d_max*1.5*0.05, fig[0].get_ylim()[0] + 2*d_max*1.5*0.05], "||")
+            add_interval(fig[0], [fig[0].get_xlim()[0]+2*d_max*1.2*0.95 - pixel_size, fig[0].get_xlim()[0]+2*d_max*1.2*0.95], [fig[0].get_ylim()[0] + 2*d_max*1.5*0.05, fig[0].get_ylim()[0] + 2*d_max*1.5*0.05], "||")
 
             circle_zemax=patches.Circle((centroid_zemax[0].item(), centroid_zemax[1].item()), radius=rms_zemax.item()/1000,facecolor=None,
                     edgecolor='black',linestyle='dotted',linewidth=3., fill=False)
             fig[1].add_patch(circle_zemax)
 
-            add_interval(fig[1], [fig[1].get_xlim()[0]+2*d_max*1.5*0.95 - pixel_size, fig[1].get_xlim()[0]+2*d_max*1.5*0.95], [fig[1].get_ylim()[0] + 2*d_max*1.5*0.05, fig[1].get_ylim()[0] + 2*d_max*1.5*0.05], "||")
+            airy_zemax = patches.Circle((centroid_zemax[0].item(), centroid_zemax[1].item()), radius=airy_radius/1000,facecolor=None,
+                    edgecolor='red',linestyle='dashed',linewidth=3., fill=False)
+            fig[1].add_patch(airy_zemax)
+
+            add_interval(fig[1], [fig[1].get_xlim()[0]+2*d_max*1.2*0.95 - pixel_size, fig[1].get_xlim()[0]+2*d_max*1.2*0.95], [fig[1].get_ylim()[0] + 2*d_max*1.5*0.05, fig[1].get_ylim()[0] + 2*d_max*1.5*0.05], "||")
 
             fig[0].text(0.2, 0.95, f'RMS = {rms_ps:.1f}' + r'\,µm', transform=fig[0].transAxes,
                 fontsize=70/2, verticalalignment='top', bbox=dict(facecolor='white', alpha=0.5))
@@ -2110,7 +2566,7 @@ class HSSystem:
                     if show_psf:
                         ax, fig = plt.subplots(2, 2, figsize=(10, 5))
                         fig[0,0].imshow(hist_ps.reshape(kernel_size, kernel_size), origin='lower', interpolation='nearest')
-                        fig[0,0].set_title('dO')
+                        fig[0,0].set_title('FROMAGE')
                         fig[0,1].imshow(hist_zemax.reshape(kernel_size, kernel_size), origin='lower', interpolation='nearest')
                         fig[0,1].set_title('Zemax')
                         fig[1,0].scatter(ps[..., 1], ps[...,0], s=0.1)
@@ -2145,9 +2601,9 @@ class HSSystem:
         nb_pts = line_pos_list.shape[0]
         nb_ray = 1 + 3*nb_centric_circles*(nb_centric_circles-1)
         time_start = time.time()
-        for wavelength in wavelength_list:
+        for wavelength in tqdm(wavelength_list):
             saved_data = np.empty((nb_pts, nb_pts, nb_ray, 2))
-            for i, col_pos in enumerate(col_pos_list):
+            for i, col_pos in enumerate(tqdm(col_pos_list)):
                 for j, line_pos in enumerate(line_pos_list):
                     source_pos = np.array([col_pos, line_pos])
                     d = self.extract_hexapolar_dir(nb_centric_circles, source_pos, max_angle)                   
@@ -2156,8 +2612,8 @@ class HSSystem:
                             show_rays = False, d = d, ignore_invalid = False, show_res = False)
             
                     saved_data[i, j, :ps.shape[0], :] = ps
-                print(f"Line {i} done after {time.time() - time_start:.1f} seconds")
-            print(f"Wavelength {wavelength} done after {time.time() - time_start:.1f} seconds")
+                #print(f"Line {i} done after {time.time() - time_start:.1f} seconds")
+            #print(f"Wavelength {wavelength} done after {time.time() - time_start:.1f} seconds")
 
             np.save(self.save_dir +'/psfs/' + f'psf_field_w_{round(wavelength, 2)}_lim_{lim}_pts_{nb_pts}.npy', saved_data)
 
@@ -2215,7 +2671,7 @@ class HSSystem:
             wavelength_list = [wavelength_list[0], wavelength_list[19], wavelength_list[-1]] # 450, 520.37, 650
         
         time_start = time.time()
-        for wav, wavelength in enumerate(wavelength_list):
+        for wav, wavelength in enumerate(tqdm(wavelength_list)):
             if reduced:
                 if wav==0:
                     w = 0
@@ -2225,7 +2681,7 @@ class HSSystem:
                     w = 54
             else:
                 w = wav
-            for i, col_pos in enumerate(col_pos_list):
+            for i, col_pos in enumerate(tqdm(col_pos_list)):
                 for j, line_pos in enumerate(line_pos_list):
                     source_pos = np.array([col_pos, line_pos])
                     d = self.extract_hexapolar_dir(nb_centric_circles, source_pos, max_angle)                    
@@ -2235,8 +2691,8 @@ class HSSystem:
                     if index_save:
                         np.save(self.save_dir + f"/psfs/nb_pts_{lim}_regular_database_for_comparison/" f'x_{-col_pos}_y_{-line_pos}_w_{w}.npy', ps)
                     else:
-                        np.save(self.save_dir + f"/psfs/nb_pts_{lim}_regular_database_for_comparison/" f'x_{-col_pos}_y_{-line_pos}_interp_w_{wavelength_list[w]}.npy', ps)
-                print(f"Line {i} done after {time.time() - time_start:.1f} seconds")
+                        np.save(self.save_dir + f"/psfs/nb_pts_{lim}_regular_database_for_comparison/" f'x_{-col_pos}_y_{-line_pos}_interp_w_{round(wavelength, 2)}.npy', ps)
+                #print(f"Line {i} done after {time.time() - time_start:.1f} seconds")
                 
             print(f"Wavelength {wavelength} done after {time.time() - time_start:.1f} seconds")
 
@@ -2402,6 +2858,291 @@ class HSSystem:
             plt.show()
             print(f"Run {n+1} done")
     
+    def count_rays_in_forward(self, texture = None, nb_rays=20, wavelengths = [656.2725, 587.5618, 486.1327], z0=None, offsets=None,
+                numerical_aperture = 0.05, factor_mask = 2.):
+        #WARNING : Not reliable for now
+
+        if offsets is None:
+            offsets = [0 for i in range(self.size_system)]
+
+        if z0 is None:
+            z0 = torch.tensor([self.system[-1].d_sensor*torch.cos(self.system[-1].theta_y*np.pi/180).item() + self.system[-1].origin[-1] + self.system[-1].shift[-1]]).cpu().detach().item()
+
+        _, mask_old = self.save_pos_render(texture = texture, nb_rays=nb_rays, wavelengths = wavelengths, z0=z0, offsets=offsets, numerical_aperture = numerical_aperture)
+
+        old_shape = np.flip(np.asarray(self.system[0].film_size))
+
+        for lens in self.system:
+            lens.film_size = [int(factor_mask*lens.film_size[0]), int(factor_mask*lens.film_size[0])]
+
+        _, mask_new = self.save_pos_render(texture = texture, nb_rays=nb_rays, wavelengths = wavelengths, z0=z0, offsets=offsets, numerical_aperture = numerical_aperture)
+
+        new_shape = np.flip(np.asarray(self.system[0].film_size))
+
+        mask_old = mask_old.reshape((mask_old.shape[0], -1, old_shape[0], old_shape[1]))
+        mask_new = mask_new.reshape((mask_new.shape[0], -1, new_shape[0], new_shape[1]))
+
+        diff_x = new_shape[0] - old_shape[0]
+        diff_y = new_shape[1] - old_shape[1]
+
+        mask_old = torch.nn.functional.pad(mask_old, (diff_y//2, diff_y//2, diff_x//2, diff_x//2), mode='constant', value=0)
+
+        diff_mask = (mask_old.sum(1) - mask_new.sum(1)).sum(0)
+
+        print(f"Ratio lost rays: {mask_old.sum().item() / mask_new.sum().item()*100:.1f}%")
+        plt.imshow(diff_mask.cpu().detach().numpy())
+        plt.show()
+
+        return diff_mask, mask_old.sum().item() / mask_new.sum().item()*100
+
+        # set a rendering image sensor, and call prepare_mts to prepare the lensgroup for rendering
+        if not self.system[-1].mts_prepared:
+            for i, lens in enumerate(self.system[::-1]):
+                lens.mts_prepared = True
+                lens.aperture_radius = lens.surfaces[0].r
+                lens.aperture_distance = lens.d_sensor - lens.surfaces[0].d
+        else:
+            raise ValueError("The system is already prepared for rendering. Please reset the system or create a new one.")
+        
+        # create a dummy screen
+        pixelsize = self.system[-1].pixel_size # [mm]
+
+        nb_wavelengths = len(wavelengths) if hasattr(wavelengths, '__len__') else wavelengths.shape[0]
+
+        # default texture
+        if texture is None:
+            raise ValueError("Texture must be provided")
+
+
+        texture_torch = torch.tensor(texture, dtype=torch.float32, device=self.device)
+        # texture_torch = torch.permute(texture_torch, (1,0,2)) # Permute
+        # texture_torch = texture_torch.flip(dims=[0]) # Flip
+        texture_torch = texture_torch.rot90(1, dims=[0, 1])
+
+        texturesize = np.array(texture_torch.shape[0:2])
+
+        z0 = z0 if isinstance(z0, float) else z0.value
+
+        old_film_size = self.system[0].film_size
+
+        self.system[0].film_size = texturesize # Set the film size to the texture size
+        
+        # setup screen
+        screen = do.Screen(
+            do.Transformation(torch.eye(3, dtype = torch.float32, device=self.device), torch.tensor([0, 0, z0], dtype=torch.float32, device=self.device)),
+            old_film_size * pixelsize, texture_torch, device=self.device
+        )
+
+        # render
+        ray_counts_per_pixel = nb_rays.value if hasattr(nb_rays, 'value') else nb_rays
+        numerical_aperture = numerical_aperture.value if hasattr(numerical_aperture, 'value') else numerical_aperture
+
+        time_start = time.time()
+        Is = []
+
+        """ screen.update_texture(texture_torch[..., 0])
+        ratio_rays = torch.zeros(len(wavelengths), device=self.device)
+        masks = torch.zeros((len(wavelengths), texturesize[0], texturesize[1]), device= self.device)
+        for wavelength_id, wavelength in enumerate(wavelengths.value if hasattr(wavelengths, 'value') else wavelengths):
+            #print("Wavelength: ", wavelength_id, wavelength)
+            
+            # multi-pass rendering by sampling the aperture
+            M = 0
+            for i in tqdm(range(ray_counts_per_pixel)):
+                _, mask = self.render_single_back(wavelength, screen, numerical_aperture=numerical_aperture)
+                M = M + mask
+            masks[wavelength_id, ...] = M.reshape(texturesize[0], texturesize[1])
+            
+            ratio_rays[wavelength_id] = M.sum() / (ray_counts_per_pixel*M.shape[0])
+
+        
+        self.system[0].film_size = old_film_size # Reset the film size to the original size
+        for i, lens in enumerate(self.system[::-1]):
+            lens.mts_prepared = False """
+        
+        sX, sY = np.meshgrid(
+            np.linspace(0, 1, self.system[0].film_size[0]),
+            np.linspace(0, 1, self.system[0].film_size[1])
+        )
+        
+        sample2 = np.stack((sX.flatten(), sY.flatten()), axis=1)
+
+        # normalized to [-0,5, 0.5]
+        sample2 = sample2 - 0.5
+        
+        # sample sensor and aperture planes
+        self.system[0].pixel_size = self.system[0].pixel_size.value if hasattr(self.system[0].pixel_size, 'value') else self.system[0].pixel_size
+        p_sensor = sample2 * np.array([
+                self.system[0].pixel_size * self.system[0].film_size[0], self.system[0].pixel_size * self.system[0].film_size[1]
+            ])[None,:]
+        
+        p_sensor = p_sensor + (np.random.rand(*p_sensor.shape) - 0.5) * self.system[0].pixel_size
+        
+        ratio_rays = torch.zeros(len(wavelengths), device=self.device)
+        masks = torch.zeros((len(wavelengths), texturesize[0], texturesize[1]), device= self.device)
+        for wavelength_id, wavelength in enumerate(wavelengths.value if hasattr(wavelengths, 'value') else wavelengths):
+            #print("Wavelength: ", wavelength_id, wavelength)
+            
+            # multi-pass rendering by sampling the aperture
+            M = 0
+            for i in tqdm(range(ray_counts_per_pixel)):
+                z = self.system[0].surfaces[0].d + self.system[0].origin[-1] + self.system[0].shift[-1]
+                print("z: ", z)
+                x = (torch.rand(len(sX.flatten())) - 0.5) *2. * z*np.tan(numerical_aperture)
+                y = (torch.rand(len(sY.flatten())) - 0.5) *2. * z*np.tan(numerical_aperture)
+
+                d = torch.stack((x.to(self.device), y.to(self.device), z*torch.ones(x.shape[0], device=self.device)), dim=-1)
+                d = torch.nn.functional.normalize(d, dim=-1)
+                o = torch.tensor(np.hstack((p_sensor, np.zeros((sX.flatten().shape[0],1)))).reshape((sX.flatten().shape[0],3)).tolist(), dtype=torch.float)
+                
+                ray = do.Ray(o, d, wavelength=wavelength, device=self.device)
+                print("Ray init: ", ray.o)
+
+                for i, lens in enumerate(self.system):
+                    ray, valid = lens.trace(ray)
+                    print("Ray mid: ", ray.o)
+
+                ray = self.system[-1].to_object.transform_ray(ray)
+                t = self.system[-1].d_sensor - (self.system[-1].surfaces[0].d + self.system[-1].origin[-1] + self.system[-1].shift[-1])
+
+                t = t*torch.ones(sX.flatten().shape[0]) / (1e-10 + ray.d[..., 2]) #self.system[-1].surfaces[0].d + self.system[-1].origin[-1] + self.system[-1].shift[-1]
+                t = (self.system[-1].d_sensor - ray.o[..., 2]) / (1e-10 + ray.d[..., 2])
+                final = ray(t)
+
+                # Is intersection within ray segment and rectangle?
+                valid = (
+                    (t >= ray.mint) &
+                    (t <= ray.maxt) &
+                    (torch.abs(final[..., 0]) <= old_film_size[0]) &
+                    (torch.abs(final[..., 1]) <= old_film_size[1])
+                )
+                print("Local: ", final)
+
+                # _, mask = self.render_single_back(wavelength, screen, numerical_aperture=numerical_aperture)
+                # M = M + mask
+                M = M + valid
+            masks[wavelength_id, ...] = M.reshape(texturesize[0], texturesize[1])
+            
+            ratio_rays[wavelength_id] = M.sum() / (ray_counts_per_pixel*M.shape[0])
+
+        
+
+
+        return masks, ratio_rays
+    
+    def trace_to_z_plan(self, zplan_0 = None, zplan_1 = None, x_pos = 0., y_pos = 0., perc_aperture = 100, n_per_pos = 1, d = None, meshgrid = False, wavelength = 520., keep_oss = False, link_d_with_pos = True, seed = None):
+        """
+        Trace rays from a z-plane (0) to a z-plane (1) at a given distance from the last lens.
+        Args:
+            zplan_0 (float): Position first z-plane.
+            zplan_1 (float): Distance from the last lens to the second z-plane.
+            x_pos (float): x-coordinate of the source position.
+            y_pos (float): y-coordinate of the source position.
+            perc_aperture (float): Percentage of the aperture to use for the rays.
+            d (torch.Tensor, optional): Direction vector for the rays. If None, it will be computed based on perc_aperture.
+            meshgrid (bool): If True, x_pos and y_pos will be treated as 1D tensors and a meshgrid will be created.
+            wavelength (float or list): Wavelength of the rays. Defaults to 520 nm.
+            keep_oss (bool): If True, keep the optical path length information. Defaults to False.
+            link_d_with_pos (bool): If True, link the direction vector with the position. Defaults to True.
+        Returns:
+            torch.Tensor: The traced rays' positions at the specified z-plane.
+        """
+        if seed is not None:
+            torch.manual_seed(seed)
+            np.random.seed(seed)
+        
+        if zplan_0 is None:
+            zplan_0 = 0.
+        
+        if zplan_1 is None:
+            zplan_1 = self.system[-1].d_sensor
+
+        wavelength = torch.tensor([wavelength], dtype=torch.float32, device=self.device).flatten() if not isinstance(wavelength, torch.Tensor) else wavelength
+
+        if meshgrid:
+            if not isinstance(x_pos, torch.Tensor):
+                x_pos = torch.tensor(x_pos, dtype=torch.float32, device=self.device)
+                y_pos = torch.tensor(y_pos, dtype=torch.float32, device=self.device)
+            
+            if x_pos.ndim != 1 or y_pos.ndim != 1:
+                raise ValueError("x_pos and y_pos must be 1D tensors.")
+
+            x_pos, y_pos = torch.meshgrid(x_pos, y_pos, indexing='xy')
+
+        o = torch.stack((x_pos.flatten(), y_pos.flatten(), zplan_0*torch.ones_like(x_pos.flatten())), dim=-1).to(self.device)  # origin of the rays
+        o = o.repeat(n_per_pos, 1).float()
+
+
+        if d is None:
+            aperture_R = self.system[0].surfaces[0].r * perc_aperture / 100.0
+            Dx = np.random.rand(o.shape[0])
+            Dy = np.random.rand(o.shape[0])
+            [px, py] = do.Sampler().concentric_sample_disk(Dx, Dy)
+            aperture_xy =  torch.from_numpy(np.stack((px.flatten(), py.flatten()), axis=1))
+
+            aperture_xy = aperture_xy.to(self.device) * aperture_R
+
+            if link_d_with_pos:
+                dir = aperture_xy - o[:, :2]
+            else:
+                dir = aperture_xy
+
+            dist_first_lens = self.system[0].surfaces[0].d + self.system[0].origin[-1] + self.system[0].shift[-1]
+
+            d = torch.from_numpy(np.hstack((dir, dist_first_lens*np.ones((dir.shape[0], 1)))).reshape((o.shape[0],3))).float().to(self.device)
+
+            d = torch.nn.functional.normalize(d, dim=-1)  # normalize the direction vectors
+        
+        if wavelength.shape[0] > 1:
+            list_rays = [(0, 0, 0) for _ in range(wavelength.shape[0])]
+        
+        for w_id, w in enumerate(wavelength.flatten().tolist()):
+            w = w if torch.is_tensor(w) else torch.tensor(w).float()
+
+            ray = do.Ray(o, d, wavelength=w, device=self.device)
+
+            for i, lens in enumerate(self.system):
+                if keep_oss:
+                    raise NotImplementedError("keep_oss is not implemented yet.")
+                    ray, valid, oss = lens.trace_r(ray)
+                # print("Ray pre trace: ", ray)
+                ray, valid = lens.trace(ray)
+            
+            # print("Ray after lenses: ", ray)
+            t = zplan_1 - (self.system[-1].surfaces[0].d + self.system[-1].origin[-1] + self.system[-1].shift[-1])
+
+            t = t*torch.ones(o.shape[0], device=o.device) / (1e-10 + ray.d[..., 2]) #self.system[-1].surfaces[0].d + self.system[-1].origin[-1] + self.system[-1].shift[-1]
+            t = (zplan_1 - ray.o[..., 2]) / (1e-10 + ray.d[..., 2])
+            final = ray(t)
+
+            res = (final, ray.d, valid)
+
+            if wavelength.shape[0] > 1:
+                list_rays[w_id] = res
+        
+        if wavelength.shape[0] > 1:
+            return list_rays, (o, d, wavelength.flatten())
+        else:
+            return res, (o, d, wavelength.flatten())
+        
+    def prepare_mts_system(self, offsets=None):
+        if offsets is None:
+            offsets = [0 for i in range(self.size_system)]
+        if not self.system[-1].mts_prepared:
+            for i, lens in enumerate(self.system[::-1]):
+                lens_mts_R, lens_mts_t = lens._compute_transformation().R, lens._compute_transformation().t
+                if i > 0:
+                    self.prepare_mts(-i-1, lens.pixel_size, lens.film_size, start_distance = max_z + offsets[-i-1], R=lens_mts_R, t=lens_mts_t)
+                else:
+                    max_z = lens.d_sensor*torch.cos(lens.theta_y*(np.pi/180)) + lens.origin[-1] + lens.shift[-1] # Last z coordinate in absolute coordinates
+                    self.prepare_mts(-1, lens.pixel_size, lens.film_size, start_distance = max_z + offsets[-1], R=lens_mts_R, t=lens_mts_t)    
+                #print("Surface ", i)
+                #print("Origin: ", lens.origin)
+                #print("Shift: ", lens.shift)
+                #print("D final: ", lens.surfaces[-1].d)
+            
+            self.system = self.system[::-1] # The system is reversed
+
 def draw_circle(N, z, max_angle, center_x=0, center_y=0):
     """
     Generate random points on a circle.

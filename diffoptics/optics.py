@@ -8,6 +8,8 @@ import torch.nn.functional as nnF
 import copy
 import pathlib
 
+from .blackbox_models import match_class
+
 
 def tex(img_2d, size_2d, x, y, bmode=BoundaryMode.replicate): # texture indexing function
     if bmode is BoundaryMode.zero:
@@ -45,8 +47,8 @@ class Lensgroup(Endpoint):
     - In the backward mode, rays begin at the surface with "d = d_max" and propagate along the -z axis, e.g. from image plane to scene.
     """
     def __init__(self, origin=np.zeros(3), shift=np.zeros(3), theta_x=0., theta_y=0., theta_z=0., rotation_order = 'xyz', device=torch.device('cpu')):
-        self.origin = torch.tensor(origin, dtype=torch.float32, device=device)
-        self.shift = torch.tensor(shift, dtype=torch.float32, device=device)
+        self.origin = torch.tensor(origin, dtype=torch.float32, device=device) if not isinstance(origin, torch.Tensor) else origin.clone().detach().float().to(device)
+        self.shift = torch.tensor(shift, dtype=torch.float32, device=device) if not isinstance(shift, torch.Tensor) else shift.clone().detach().float().to(device)
         self.theta_x = torch.tensor(np.asarray(theta_x), dtype=torch.float32, device=device)
         self.theta_y = torch.tensor(np.asarray(theta_y), dtype=torch.float32, device=device)
         self.theta_z = torch.tensor(np.asarray(theta_z), dtype=torch.float32, device=device)
@@ -67,15 +69,16 @@ class Lensgroup(Endpoint):
         # TODO: in case you would like to render something in Mitsuba2 ...
         self.mts_prepared = False
 
-    def load_file(self, filename: pathlib.Path):
+    def load_file(self, filename: pathlib.Path, verbose=False):
         if ".zmx" in str(filename):
-            surfaces, self.materials = self.read_zmx(str(filename))
+            surfaces, self.materials, catalogs = self.read_zmx(str(filename), verbose)
             d_last = surfaces[-1].d
             self.r_last = surfaces[-1].r
         else:
             self.surfaces, self.materials, self.r_last, d_last = self.read_lensfile(str(filename))
+            catalogs = None
         
-        
+        self.catalogs = catalogs
         self.d_sensor = d_last + self.surfaces[-1].d
         self._sync()
 
@@ -114,7 +117,7 @@ class Lensgroup(Endpoint):
                 return i
 
     @staticmethod
-    def read_lensfile(filename):
+    def read_lensfile(self, filename):
         surfaces = []
         materials = []
         ds = [] # no use for now
@@ -145,7 +148,7 @@ class Lensgroup(Endpoint):
                                 b = float(ls[5])
                             else:
                                 ai.append(float(ls[ac]))
-                        surfaces.append(XYPolynomial(r, d_total, J=3, ai=ai, b=b))
+                        surfaces.append(XYPolynomial(r, d_total, J=3, ai=ai, b=b, device=self.device))
                     elif surface_type == 'B': # B-spline
                         del roc
                         ai = []
@@ -161,12 +164,12 @@ class Lensgroup(Endpoint):
                         ty = ai[:ny+8]
                         ai = ai[ny+8:]
                         c  = ai
-                        surfaces.append(BSpline(r, d, size=[nx, ny], tx=tx, ty=ty, c=c))
+                        surfaces.append(BSpline(r, d, size=[nx, ny], tx=tx, ty=ty, c=c, device=self.device))
                     elif surface_type == 'M': # mixed-type of X and B
                         raise NotImplementedError()
                     elif surface_type == 'S': # aspheric surface
                         if len(ls) <= 5:
-                            surfaces.append(Aspheric(r, d_total, roc))
+                            surfaces.append(Aspheric(r, d_total, roc, device=self.device))
                         else:
                             ai = []
                             for ac in range(5, len(ls)):
@@ -174,9 +177,9 @@ class Lensgroup(Endpoint):
                                     conic = float(ls[5])
                                 else:
                                     ai.append(float(ls[ac]))
-                            surfaces.append(Aspheric(r, d_total, roc, conic, ai))
+                            surfaces.append(Aspheric(r, d_total, roc, conic, ai, device=self.device))
                     elif surface_type == 'A': # aperture
-                        surfaces.append(Aspheric(r, d_total, roc))
+                        surfaces.append(Aspheric(r, d_total, roc, device=self.device))
                     elif surface_type == 'I': # sensor
                         d_total -= d
                         ds.pop()
@@ -185,9 +188,12 @@ class Lensgroup(Endpoint):
                         d_last = d
         return surfaces, materials, r_last, d_last
 
-    def read_zmx(self, filename="./test.zmx"):
+    def read_zmx(self, filename="./test.zmx", verbose=False):
         """Load the lens from .zmx file.
-        Mostly comes from https://github.com/singer-yang/DeepLens"""
+        Mostly comes from https://github.com/singer-yang/DeepLens
+        
+        filename (str): Name of the zmx file.
+        verbose (bool): Whether to print imported materials."""
         # Read .zmx file
         try:
             with open(filename, "r", encoding="utf-8") as file:
@@ -198,9 +204,15 @@ class Lensgroup(Endpoint):
 
         # Iterate through the lines and extract SURF dict
         materials = [Material('air')]  # Start with air as the first material
+        if verbose:
+            print("Material : air")
         surfs_dict = {}
         current_surf = None
+        catalogs = None
         for line in lines:
+            if line.startswith("GCAT"):
+                catalogs = line.strip('\n').split(' ')[1:]
+            
             if line.startswith("SURF"):
                 current_surf = int(line.split()[1])
                 surfs_dict[current_surf] = {}
@@ -241,7 +253,8 @@ class Lensgroup(Endpoint):
                     if "GLAS" in surf_dict
                     else "air"
                 )
-                print("Mat2 :", mat2)
+                if verbose:
+                    print("Material :", mat2)
                 materials.append(Material(mat2))
                 surf_r = float(surf_dict["DIAM"].split()[0]) if "DIAM" in surf_dict else 1.0
                 surf_c = float(surf_dict["CURV"].split()[0]) if "CURV" in surf_dict else 0.0
@@ -261,15 +274,15 @@ class Lensgroup(Endpoint):
                 if surf_dict["TYPE"] == "STANDARD":
                     # Aperture
                     if surf_c == 0.0 and mat2 == "air":
-                        s = Aperture(r=surf_r, d=d)
+                        s = Aperture(r=surf_r, d=d, device=self.device)
 
                     # Spherical surface
                     else:
-                        s = Aspheric(c=surf_c, r=surf_r, d=d, ai = None)
+                        s = Aspheric(c=surf_c, r=surf_r, d=d, ai = None, device=self.device)
 
                 # Aspherical surface
                 elif surf_dict["TYPE"] == "EVENASPH":
-                    s = Aspheric(c=surf_c, r=surf_r, d=d, ai=[surf_param2, surf_param3, surf_param4, surf_param5, surf_param6, surf_param7, surf_param8], k=surf_conic)
+                    s = Aspheric(c=surf_c, r=surf_r, d=d, ai=[surf_param2, surf_param3, surf_param4, surf_param5, surf_param6, surf_param7, surf_param8], k=surf_conic, device=self.device)
 
                 else:
                     print(f"Surface type {surf_dict['TYPE']} not implemented.")
@@ -287,7 +300,7 @@ class Lensgroup(Endpoint):
         
         self.d_sensor = torch.tensor(d)
         #breakpoint()
-        return self.surfaces, materials
+        return self.surfaces, materials, catalogs
 
     def reverse(self):
         # reverse surfaces
@@ -491,15 +504,17 @@ class Lensgroup(Endpoint):
         """
         if ax is None and fig is None:
             fig, ax = plt.subplots(figsize=(8,6))
+        elif ax is None:
+            ax = fig.add_subplot(111)
         #else: show=False
         # to world coordinate
-        def plot(ax, z, x, color):
+        def plot(ax, z, x, color, linestyle='-'):
             p = self.to_world.transform_point(
                 torch.stack(
                     (x, torch.zeros_like(x, device=self.device), z), dim=-1
                 )
             ).cpu().detach().numpy()
-            ax.plot(p[...,2] if isinstance(p, np.ndarray) else p[..., 2].value, p[...,0] if isinstance(p, np.ndarray) else p[..., 0].value, color)
+            ax.plot(p[...,2] if isinstance(p, np.ndarray) else p[..., 2].value, p[...,0] if isinstance(p, np.ndarray) else p[..., 0].value, color, linestyle=linestyle)
 
         def draw_aperture(ax, surface, color):
             N = 3
@@ -522,7 +537,7 @@ class Lensgroup(Endpoint):
             x = torch.linspace(-R-APERTURE_WEDGE_HEIGHT, -R, N, device=self.device)
             plot(ax, z, x, color)
 
-        if len(self.surfaces) == 1: # if there is only one surface, then it has to be the aperture
+        if len(self.surfaces) == 1: # if there is only one surface, then it's either the aperture or special cases
             s = self.surfaces[0]
             if with_sensor:
                 try:
@@ -551,6 +566,31 @@ class Lensgroup(Endpoint):
                 r = torch.linspace(-s.r, s.r, s.APERTURE_SAMPLING, device=self.device) # aperture sampling
                 z = s.surface_with_offset(r, torch.zeros(len(r), device=self.device))
                 plot(ax, z, r, color)
+            elif isinstance(s, Blackbox):
+                r = torch.linspace(-s.r, s.r, s.APERTURE_SAMPLING, device=self.device) # aperture sampling
+                z = s.surface_with_offset(r, torch.zeros(len(r), device=self.device))
+                z_last = s.surface_with_offset_end(r, torch.zeros(len(r), device=self.device))
+                z_start_plane = s.surface_with_offset_start_plane(r, torch.zeros(len(r), device=self.device))
+                z_end_plane = s.surface_with_offset_end_plane(r, torch.zeros(len(r), device=self.device))
+                plot(ax, z, r, color)
+                plot(ax, z_last, r, color)
+                plot(ax, z_start_plane, r, color, linestyle='--')
+                plot(ax, z_end_plane, r, color, linestyle='--')
+
+                # check if is tensor
+                r = s.r.to(self.device) if torch.is_tensor(s.r) else torch.tensor(s.r, dtype=torch.float, device=self.device)
+
+                sag      = s.surface_with_offset(r, 0.0)
+                sag = sag.squeeze()
+
+                sag_next = s.surface_with_offset_end(r, 0.0)
+                sag_next = sag_next.squeeze()
+                z = torch.stack((sag, sag_next))
+                x = torch.stack((r, r))
+                plot(ax, z, x, color)
+                plot(ax, z,-x, color)
+                s_prev = s
+
             else:
                 draw_aperture(ax, self.surfaces[0], color)
             if with_sensor:
@@ -566,7 +606,7 @@ class Lensgroup(Endpoint):
             # draw surface
             for i, s in enumerate(self.surfaces):
                 # find aperture
-                if i < len(self.surfaces)-1 and not (isinstance(s, ThinLens) or isinstance(s, Mirror)):
+                if i < len(self.surfaces)-1 and not (isinstance(s, ThinLens) or isinstance(s, Mirror) or isinstance(s, Blackbox)):
                     if self.materials[i].A < 1.0003 and self.materials[i+1].A < 1.0003: # both are AIR
                         draw_aperture(ax, s, color)
                         continue
@@ -577,15 +617,23 @@ class Lensgroup(Endpoint):
 
                     xyz = self.to_world.transform_point(
                                             torch.stack(stack_tuple
-                                                , dim=-1))
+                                                , dim=-1).to(self.device))
                     xyz_text = self.to_world.transform_point(
                                                 torch.stack(
-                                                    stack_tuple_neg, dim=-1))
-                    annot = ax.annotate('', xy=(xyz[-1], xyz[0]), xytext=(xyz_text[-1], xyz_text[0]), arrowprops=dict(arrowstyle='<->', color='black'), annotation_clip=False)
-                    annot.arrow_patch.set_clip_box(ax.bbox)
+                                                    stack_tuple_neg, dim=-1).to(self.device))
+                    if with_sensor and i != len(self.surfaces)-1:
+                        annot = ax.annotate('', xy=(xyz[-1], xyz[0]), xytext=(xyz_text[-1], xyz_text[0]), arrowprops=dict(arrowstyle='<->', color='black'), annotation_clip=False)
+                        annot.arrow_patch.set_clip_box(ax.bbox)
                 r = torch.linspace(-s.r, s.r, s.APERTURE_SAMPLING, device=self.device) # aperture sampling
                 z = s.surface_with_offset(r, torch.zeros(r.shape[0], device=self.device))
                 plot(ax, z, r, color)
+                if isinstance(s, Blackbox):
+                    z_last = s.surface_with_offset_end(r, torch.zeros(len(r), device=self.device))
+                    z_start_plane = s.surface_with_offset_start_plane(r, torch.zeros(len(r), device=self.device))
+                    z_end_plane = s.surface_with_offset_end_plane(r, torch.zeros(len(r), device=self.device))
+                    plot(ax, z_last, r, color)
+                    plot(ax, z_start_plane, r, color, linestyle='--')
+                    plot(ax, z_end_plane, r, color, linestyle='--')
 
             # draw boundary
             s_prev = []
@@ -595,12 +643,30 @@ class Lensgroup(Endpoint):
                 else:
                     r_prev = s_prev.r
                     r = s.r
-                    sag_prev = s_prev.surface_with_offset(r_prev, 0.0)
+                    
+                    if isinstance(s_prev, Blackbox):
+                        sag_prev = s_prev.surface_with_offset_end(r_prev, 0.0)
+                    else:
+                        sag_prev = s_prev.surface_with_offset(r_prev, 0.0)
+
                     sag      = s.surface_with_offset(r, 0.0)
+                    
+                    sag_prev = sag_prev.squeeze()
+                    sag = sag.squeeze()
                     z = torch.stack((sag_prev, sag))
                     x = torch.tensor(np.array([r_prev, r]), dtype=torch.float).to(self.device)
                     plot(ax, z, x, color)
                     plot(ax, z,-x, color)
+
+                    if isinstance(s_prev, Blackbox):
+                        r_prev = r_prev if torch.is_tensor(r_prev) else torch.tensor(r_prev, dtype=torch.float, device=self.device)
+                        sag_next = s_prev.surface_with_offset_end(r_prev, 0.0)
+                        sag_next = sag_next.squeeze()
+                        z = torch.stack((sag, sag_next))
+                        x = torch.tensor(np.array([r, r]), dtype=torch.float).to(self.device)
+                        plot(ax, z, x, color)
+                        plot(ax, z,-x, color)
+
                     s_prev = s
             
             # remove sensor plane
@@ -701,7 +767,7 @@ class Lensgroup(Endpoint):
         # draw surface
         for i, s in enumerate(self.surfaces):
             # find aperture
-            if not (isinstance(s, ThinLens) or isinstance(s, Mirror) or isinstance(s, FakeScreen)):
+            if not (isinstance(s, ThinLens) or isinstance(s, Mirror) or isinstance(s, FakeScreen) or isinstance(s, Blackbox)):
                 if self.materials[i].A < 1.0003 and self.materials[i+1].A < 1.0003: # both are AIR
                     draw_aperture(s)
                     continue
@@ -739,6 +805,43 @@ class Lensgroup(Endpoint):
                 
                 x, y, z = true_coords(x, y, z)
                 block.append(pv.StructuredGrid(x, y, z))
+            elif isinstance(s, Blackbox):
+                x = torch.linspace(-s.r, s.r, s.APERTURE_SAMPLING, device=self.device)
+                y = torch.linspace(-s.r, s.r, s.APERTURE_SAMPLING, device=self.device)
+                
+                x, y = torch.meshgrid(x, y, indexing='xy')
+
+                if not s.is_square:
+                    _x = x[x**2 + y**2 <= s.r**2]
+                    _y = y[x**2 + y**2 <= s.r**2]
+                    x = _x
+                    y = _y
+
+                z = s.surface_with_offset_end(x, y)
+            
+                x, y, z = true_coords(x, y, z)
+                block.append(pv.StructuredGrid(x, y, z))
+
+                x_plane = torch.linspace(-s.r, s.r, 5, device=self.device)
+                y_plane = torch.linspace(-s.r, s.r, 5, device=self.device)
+                
+                x_plane, y_plane = torch.meshgrid(x_plane, y_plane, indexing='xy')
+
+                if not s.is_square:
+                    _x = x_plane[x_plane**2 + y_plane**2 <= s.r**2]
+                    _y = y_plane[x_plane**2 + y_plane**2 <= s.r**2]
+                    x_plane = _x
+                    y_plane = _y
+
+                z = s.surface_with_offset_start_plane(x_plane, y_plane)
+            
+                x, y, z = true_coords(x_plane, y_plane, z)
+                block.append(pv.StructuredGrid(x, y, z))
+
+                z = s.surface_with_offset_end_plane(x_plane, y_plane)
+            
+                x, y, z = true_coords(x_plane, y_plane, z)
+                block.append(pv.StructuredGrid(x, y, z))
 
         # remove sensor plane
         if with_sensor:
@@ -755,13 +858,13 @@ class Lensgroup(Endpoint):
             ).cpu().detach().numpy()
             return p[..., 0], p[..., 1], p[..., 2]
 
-        if len(self.surfaces) <= 1:
+        if (len(self.surfaces) <= 1 and not isinstance(self.surfaces[0], Blackbox)):
             return block
         else:
             x_top, y_top, x_bottom, y_bottom, z_top, z_bottom = None, None, None, None, None, None
             for i, s in enumerate(self.surfaces):
                 # find aperture
-                if i < len(self.surfaces)-1 and not (isinstance(s, ThinLens) or isinstance(s, Mirror)):
+                if i < len(self.surfaces)-1 and not (isinstance(s, ThinLens) or isinstance(s, Mirror) or isinstance(s, Blackbox)):
                     if self.materials[i].A < 1.0003 and self.materials[i+1].A < 1.0003: # both are AIR
                         #draw_aperture(ax, s, color)
                         continue
@@ -781,7 +884,7 @@ class Lensgroup(Endpoint):
                 # calculate the z coordinates on the mesh
                 z_top_i = s.surface_with_offset(x_top_i, y_top_i)
                 z_bottom_i = s.surface_with_offset(x_bottom_i, y_bottom_i)
-                
+                                
                 # transform to world coordinates
                 x_bottom_i, y_bottom_i, z_bottom_i = true_coords(x_bottom_i, y_bottom_i, z_bottom_i)
                 x_top_i, y_top_i, z_top_i = true_coords(x_top_i, y_top_i, z_top_i)
@@ -809,6 +912,49 @@ class Lensgroup(Endpoint):
                     z_top = z_top_i
                     z_bottom = z_bottom_i
                 else:
+                    x_top = np.concatenate((x_top, x_top_i), axis=1)
+                    y_top = np.concatenate((y_top, y_top_i), axis=1)
+                    x_bottom = np.concatenate((x_bottom, x_bottom_i), axis=1)
+                    y_bottom = np.concatenate((y_bottom, y_bottom_i), axis=1)
+                    z_top = np.concatenate((z_top, z_top_i), axis=1)
+                    z_bottom = np.concatenate((z_bottom, z_bottom_i), axis=1)
+
+                if isinstance(s, Blackbox):
+                    x_top_i = torch.tensor([s.r], dtype=torch.float, device = self.device)
+                    x_bottom_i = torch.tensor([-s.r], dtype=torch.float, device = self.device)
+                    y = torch.linspace(-s.r, s.r, s.APERTURE_SAMPLING, device=self.device)
+
+                    # generate the top and bottom x y mesh
+                    if not s.is_square:
+                        x_top_i, y_top_i = torch.meshgrid(x_top_i, torch.tensor([0.], device=self.device), indexing='xy')
+                        x_bottom_i, y_bottom_i = torch.meshgrid(x_bottom_i, torch.tensor([0.], device=self.device), indexing='xy')
+                    else:
+                        x_top_i, y_top_i = torch.meshgrid(x_top_i, y, indexing='xy')
+                        x_bottom_i, y_bottom_i = torch.meshgrid(x_bottom_i, y, indexing='xy')
+
+                    # calculate the z coordinates on the mesh
+                    z_top_i = s.surface_with_offset_end(x_top_i, y_top_i)
+                    z_bottom_i = s.surface_with_offset_end(x_bottom_i, y_bottom_i)
+                    
+                    # transform to world coordinates
+                    x_bottom_i, y_bottom_i, z_bottom_i = true_coords(x_bottom_i, y_bottom_i, z_bottom_i)
+                    x_top_i, y_top_i, z_top_i = true_coords(x_top_i, y_top_i, z_top_i)
+
+                    if len(x_bottom_i.shape) == 0:
+                        axis = (0, 1)
+                    elif len(x_bottom_i.shape) == 1:
+                        axis = 1
+                    
+                    # expand dimensions if necessary
+                    if len(x_bottom_i.shape) <= 1:
+                        x_bottom_i = np.expand_dims(x_bottom_i, axis=axis)
+                        x_top_i = np.expand_dims(x_top_i, axis=axis)
+                        y_bottom_i = np.expand_dims(y_bottom_i, axis=axis)
+                        y_top_i = np.expand_dims(y_top_i, axis=axis)
+                        z_bottom_i = np.expand_dims(z_bottom_i, axis=axis)
+                        z_top_i = np.expand_dims(z_top_i, axis=axis)
+
+                    # concatenate the coordinates
                     x_top = np.concatenate((x_top, x_top_i), axis=1)
                     y_top = np.concatenate((y_top, y_top_i), axis=1)
                     x_bottom = np.concatenate((x_bottom, x_bottom_i), axis=1)
@@ -1143,8 +1289,11 @@ class Lensgroup(Endpoint):
         ray_final, valid = self.trace(ray)
         ray_final = self.to_object.transform_ray(ray_final)   # Seems to work better that way
         
+        # print("Rays final after last transform: ", ray_final.o[:5, :] if ray_final.o.ndim > 1 else None)
         # intersecting sensor plane
         t = (self.d_sensor - ray_final.o[...,2]) / ray_final.d[...,2]
+        # print("d sensor :", self.d_sensor)
+        # print("t values: ", t[:5] if t.ndim > 0 else t)
         p = ray_final(t)
         if ignore_invalid:
             p = p[valid]
@@ -1163,10 +1312,13 @@ class Lensgroup(Endpoint):
         ray_final, valid, oss = self.trace_r(ray)
         #print("Rays final before to_object: ", ray.d)
         ray_final = self.to_object.transform_ray(ray_final)   # Seems to work better that way
+
         #print("Rays final after last transform: ", ray_final.d)
         # intersecting sensor plane
         t = (self.d_sensor - ray_final.o[...,2]) / ray_final.d[...,2]
         p = ray_final(t)
+        valid_r = length2(p[..., :2]) - self.r_last**2
+        valid = valid & (valid_r <= 0)
         if ignore_invalid:
             p = p[valid]
         else:
@@ -1338,7 +1490,7 @@ class Lensgroup(Endpoint):
         valid = torch.ones(ray.o[..., 2].shape, device=self.device).bool()
         return valid, ray
     
-    def sample_ray_sensor(self, wavelength, offset=np.zeros(2), numerical_aperture = 0.05):
+    def sample_ray_sensor(self, wavelength, offset=np.zeros(2), numerical_aperture = 0.05, mask_pos = None):
         """
         Sample rays on the sensor plane.
         """
@@ -1352,16 +1504,18 @@ class Lensgroup(Endpoint):
         sample3 = self._generate_aperture_samples()
 
         # wavelength [nm]
-        wav = wavelength * np.ones(N)
+        wav = (wavelength.item() if not isinstance(wavelength, float) else wavelength) * np.ones(N)
         
         # sample ray
         valid, ray = self._sample_ray_render(N, wav, sample2, sample3, offset, aperture_angle=numerical_aperture)
+
+        # print("Sampled ray : ", ray)
         # print("Rendered ray: ", ray)
         ray_new = self.to_world.transform_ray(ray)
 
         return valid, ray_new
     
-    def _sample_ray_render(self, N, wav, sample2, sample3, offset, aperture_angle=np.pi/4):
+    def _sample_ray_render(self, N, wav, sample2, sample3, offset, aperture_angle=np.pi/4, mask_pos = None):
         """
         `offset`: sensor position offsets [mm].
         """
@@ -1389,6 +1543,7 @@ class Lensgroup(Endpoint):
         p_sensor = p_sensor + offset
 
         self.aperture_radius = self.aperture_radius.value if hasattr(self.aperture_radius, 'value') else self.aperture_radius
+
         # aperture samples (last surface plane)
         p_aperture = sample3 * self.aperture_radius
         d_xy = p_aperture - p_sensor
@@ -1405,15 +1560,27 @@ class Lensgroup(Endpoint):
         
         o = torch.tensor(np.hstack((p_sensor, np.zeros((N,1)) + d_sensor)).reshape((N,3)).tolist(), dtype=torch.float)
 
+        if mask_pos is not None:
+            o[..., 2] += mask_pos
+
         d = np.hstack((d_xy, aperture_distance_big)).reshape((N,3))
 
         factor = aperture_distance*np.tan(aperture_angle)/(np.sqrt(d[:,0]**2 + d[:,1]**2).max())
         factor = factor if isinstance(factor, float) else factor.value
 
+        # print("aperture_distance: ", aperture_distance)
+        # print("aperture angle: ", aperture_angle)
+        # print("d_xy: ", d_xy)
+        # print("factor: ", factor)
+        # print("d_xy * factor: ", d_xy*factor)
+
         d = torch.tensor(np.concatenate((d_xy*factor, aperture_distance_big), axis=1).reshape((N,3)), dtype=torch.float)
         d = normalize(d)
         wavelength = torch.tensor(wav).float()
         created_ray = Ray(o, d, wavelength, device=self.device)
+
+        # print("Origin ray: ", o)
+        # print("Origin direction: ", d)
         # trace        
 
         # print("Created ray: ", created_ray)
@@ -1511,6 +1678,14 @@ class Lensgroup(Endpoint):
 
         for i in range(stop_ind+1):
             #print(i, self.surfaces[i])
+
+            if record and isinstance(self.surfaces[i], Blackbox):
+                pos_entry = self.surfaces[i].entry_plane_position(ray)
+                for j in range(dim[0]):
+                    for os, v, pp in zip(oss, valid.cpu().detach().numpy(), pos_entry.cpu().detach().numpy()):
+                        # print("pos_entry: : ", pp)
+                        os.append(pp)
+
             eta = self.materials[i].ior(wavelength) / self.materials[i+1].ior(wavelength)
 
             # ray intersecting surface
@@ -1525,15 +1700,19 @@ class Lensgroup(Endpoint):
                 valid_d, d = self._refract(ray.d, -n, eta) # forward: revert the normal
             
             # check validity
+            # print("Valid: ", valid, "Valid_o: ", valid_o, "Valid_d: ", valid_d)
+            # if hasattr(valid, 'shape') and hasattr(valid_o, 'shape') and hasattr(valid_d, 'shape'):
+            #     print("Valid: ", valid.shape, "Valid_o: ", valid_o.shape, "Valid_d: ", valid_d.shape)
             valid = valid & valid_o & valid_d
+            
             if not valid.any():
                 break
 
             # update ray {o,d}
             if record: # TODO: make it pythonic ...
                 for os, v, pp in zip(oss, valid.cpu().detach().numpy(), p.cpu().detach().numpy()):
-                    if v:
-                        os.append(pp)
+                    # if v:
+                    os.append(pp)
             ray.o = p
             ray.d = d
         
@@ -1573,7 +1752,7 @@ class Lensgroup(Endpoint):
 
             # update ray {o,d}
             if record: # TODO: make it pythonic ...
-                for os, v, pp in zip(oss, valid.numpy(), p.cpu().detach().numpy()):
+                for os, v, pp in zip(oss, valid.cpu().detach().numpy(), p.cpu().detach().numpy()):
                     if v:
                         os.append(pp)
             ray.o = p
@@ -1715,6 +1894,20 @@ class Surface(PrettyPrinter):
         valid_o = solution_found & self.is_valid(local[...,0:2])
         if active is not None:
             valid_o = active & valid_o
+
+        if hasattr(self, 'mask'):
+            if not torch.is_tensor(self.mask):
+                self.mask = torch.from_numpy(self.mask)
+            self.mask = self.mask.to(self.device)
+
+            shape_r, shape_c = self.mask.shape
+            x_in_coor = (local[...,0] + self.r)/(2*self.r)*shape_r
+            y_in_coor = (local[...,1] + self.r)/(2*self.r)*shape_c
+
+            x_in_coor = torch.clip(x_in_coor, 0, shape_c-1).int()
+            y_in_coor = torch.clip(y_in_coor, 0, shape_r-1).int()
+            valid_o = valid_o & (self.mask[x_in_coor, y_in_coor] != 0.)
+
         return valid_o, local
 
     def newtons_method(self, maxt, o, D, option='implicit'):
@@ -1784,6 +1977,8 @@ class Surface(PrettyPrinter):
             valid: The updated active mask (if the current ray is physically active in tracing).
         """
         if oz.numel() < 2:
+            # if oz.numel() == 0:
+            #     return torch.zeros_like(oz), torch.zeros_like(oz), torch.zeros_like(oz).bool()
             oz = torch.tensor([oz.item()], dtype=torch.float).to(self.device)
         t_delta = torch.zeros_like(oz)
 
@@ -2428,12 +2623,14 @@ class Mesh(Surface):
         Surface.__init__(self, r, d, is_square, device)
         if c is None:
             self.c = torch.zeros(size).to(device)
+        # else:
+        #     c_shape = size + np.array([self.px, self.py]) + 1
+        #     c = np.asarray(c)
+        #     if c.size != np.prod(c_shape):
+        #         raise Exception('len(c) is not correct!')
+        #     self.c = torch.tensor(c.reshape(*c_shape), dtype=torch.float).to(device)
         else:
-            c_shape = size + np.array([self.px, self.py]) + 1
-            c = np.asarray(c)
-            if c.size != np.prod(c_shape):
-                raise Exception('len(c) is not correct!')
-            self.c = torch.tensor(c.reshape(*c_shape), dtype=torch.float).to(device)
+            self.c = c
         self.size = torch.tensor(np.array(size), dtype=torch.float) # screen image dimension [pixel]
         self.size_np = size # screen image dimension [pixel]
 
@@ -2495,7 +2692,11 @@ class Mesh(Surface):
         return tex4(self.c, self.size_np, x0, y0, bmode)
     
     def _shading(self, x, y, bmode=BoundaryMode.replicate, lmode=InterpolationMode.linear):
-        p = (torch.stack((x,y), axis=-1)/(2*self.r) + 0.5) * (self.size-1)
+        if not torch.is_tensor(x):
+            x = torch.tensor(x)
+        if not torch.is_tensor(y):
+            y = torch.tensor(y)
+        p = (torch.stack((x,y), dim=-1).to(self.device)/(2*self.r) + 0.5) * (self.size-1)
         p_floor = torch.floor(p).long()
 
         if lmode is InterpolationMode.nearest:
@@ -2532,8 +2733,22 @@ class ThinLens(Surface):
         if active is not None:
             valid = valid & active
 
+        if hasattr(self, 'mask'):
+            if not torch.is_tensor(self.mask):
+                self.mask = torch.from_numpy(self.mask)
+
+            shape_r, shape_c = self.mask.shape
+            x_in_coor = (new_o[...,0] + self.r)/(2*self.r)*shape_r
+            y_in_coor = (new_o[...,1] + self.r)/(2*self.r)*shape_c
+
+            x_in_coor = torch.clip(x_in_coor, 0, shape_c-1).int()
+            y_in_coor = torch.clip(y_in_coor, 0, shape_r-1).int()
+            valid = valid & (self.mask[x_in_coor, y_in_coor] != 0.)
+
+
+
         # Update rays
-        new_o = ray.o + ray.d * t.unsqueeze(-1)
+        #new_o = ray.o + ray.d * t.unsqueeze(-1)
         
         #new_o[~valid] = ray.o[~valid]
 
@@ -2737,6 +2952,216 @@ class FocusThinLens(ThinLens):
         
         return True, new_d
 
+class Blackbox(Surface):
+    def __init__(self, r, d, model_name, model_path, model_reverse_name = None, z_in = -1, z_out = 1, mode = "forward", is_square=True, device=torch.device('cpu')):
+        """ Proxy surface. Will deflect and move rays based on an outside proxy model.
+        You need to save the kwargs used to create the model along the parameters in model_path, as well as the spatial normalization factor.
+        z_in and z_out are determined by how the model was trained.
+        z_in (negative) should be equal in absolute value to the distance between the input plane and the start of the blackbox, as well as the distance between end of blackbox and the output plane.
+        z_out is the distance between the start of the blackbox and the output plane.
+        Meaning, z_out + z_in is the thickness of the blackbox.
+        Example:
+            class myNN(nn.Module):
+            def __init__(self, dense1=128, dense2=64, dense3=32):
+                super().__init__()
+                self.kwargs = {'dense1': dense1, 'dense2': dense2, 'dense3': dense3}
+                self.MLP = nn.Sequential(
+                    nn.Linear(dense1, dense2),
+                    nn.ReLU(),
+                    nn.Linear(dense2, dense3),
+                    nn.ReLU(),
+                    nn.Linear(dense3, 1))
+        
+            torch.save([model.kwargs, normalize_factor, model.state_dict()], path)
+            kwargs, normalize_factor, state = torch.load(path)
+            model = myNN(**kwargs)
+            model.load_state_dict(state)
+
+
+        Args (new attributes):
+            model (string): The proxy model class name.
+            model_path (path): Path to the proxy model.
+            model_reverse (string, Optional): If the model structure is different in reverse mode, provide the class name here.
+            z_in (float): Distance between input of rays, and start of blackbox. Determined by how the model was trained. z_in should be <=0. If unsure, default to 0.
+            z_out (float): Distance between start of blackbox, and output of rays. Determined by how the model was trained. z_out should be >=0. If unsure, z_out = z distance between first plane and last plane of the approximated element.
+            mode (string): "forward" or "backward" mode.
+        """
+
+        Surface.__init__(self, r, d, is_square=is_square, device=device)
+        self.model_path = model_path
+        self.mode = mode
+        self.model_class = model_name
+
+        kwargs, normalize_factor, state = torch.load(model_path + mode + ".pt", map_location=device)
+
+        self.model_reverse = model_reverse_name if model_reverse_name is not None else model_name        
+        self.model = match_class(self.model_class)
+        self.model = self.model(**kwargs).to(device)
+
+        # state = torch.load("/home/lpaillet/Documents/Codes/DiffCassiSim/proxy_raytracing/good_model/zemax_log_test1_zemax_train_kowa_20260130_1543_new_forward_first.pt", map_location = device)
+
+        self.model.load_state_dict(state)
+        self.model.eval()
+
+        self.z_in = z_in
+        self.z_out = z_out
+        self.normalize_factor = normalize_factor
+
+    def entry_plane_position(self, ray) :
+        # Solve intersection
+        t = (self.d + self.z_in - ray.o[...,2]) / ray.d[...,2]
+        new_o = ray.o + ray.d * t.unsqueeze(-1)
+        return new_o
+    
+    def ray_surface_intersection(self, ray, active = None):
+        """ Solve ray-surface intersection and update rays.
+        """
+
+        # print("d : ", self.d, "model path : ", self.model_path, "mode : ", self.mode)
+
+        # Solve intersection
+        t = (self.d + self.z_in - ray.o[...,2]) / ray.d[...,2]
+        new_o = ray.o + ray.d * t.unsqueeze(-1)
+
+        if self.is_square:
+            valid = ( (torch.abs(new_o[...,0]) < self.r) & (torch.abs(new_o[...,1]) < self.r) )
+        else:
+            valid = (torch.sqrt(new_o[...,0]**2 + new_o[...,1]**2) < self.r)
+
+        if active is not None:
+            valid = valid & active
+
+        if hasattr(self, 'mask'):
+            if not torch.is_tensor(self.mask):
+                self.mask = torch.from_numpy(self.mask)
+
+            shape_r, shape_c = self.mask.shape
+            x_in_coor = (new_o[...,0] + self.r)/(2*self.r)*shape_r
+            y_in_coor = (new_o[...,1] + self.r)/(2*self.r)*shape_c
+
+            x_in_coor = torch.clip(x_in_coor, 0, shape_c-1).int()
+            y_in_coor = torch.clip(y_in_coor, 0, shape_r-1).int()
+            valid = valid & (self.mask[x_in_coor, y_in_coor] != 0.)
+
+        # Update rays
+        new_o[..., 2] += self.z_out - self.z_in
+        # print("old d: ", ray.d[..., 2])
+        if isinstance(ray.wavelength, float):
+            ray.wavelength = torch.tensor(ray.wavelength, device=self.device)
+        wavelength = (ray.wavelength.unsqueeze(0) if ray.wavelength.ndim == 0 else ray.wavelength).unsqueeze(-1)
+        if (wavelength.shape[0] != new_o.shape[0]) and (new_o.ndim > 1):
+            wavelength = wavelength.repeat(new_o.shape[0]//wavelength.shape[0], 1)
+        if (wavelength.ndim > 1) and (new_o.ndim > 2) and (wavelength.shape[1] != new_o.shape[1]):
+            wavelength = wavelength.repeat(1, new_o.shape[1]//wavelength.shape[1]).unsqueeze(-1)
+
+        
+        dir = nnF.normalize(ray.d, p=2, dim=-1)
+
+        # input = torch.cat([1/self.normalize_factor * new_o[..., :2], dir[..., :2], wavelength, valid.unsqueeze(-1)], dim=-1)
+
+        if new_o.ndim == 1:
+            new_o = new_o.unsqueeze(0)
+        elif new_o.ndim >= 3 :
+            new_o = torch.flatten(new_o, start_dim=0, end_dim = new_o.ndim-2)
+        
+        if dir.ndim == 1:
+            dir = dir.unsqueeze(0)
+        elif dir.ndim >= 3 :
+            dir = torch.flatten(dir, start_dim=0, end_dim = dir.ndim-2)
+        
+        if valid.ndim == 0:
+            valid_input = valid.unsqueeze(0)
+        elif valid.ndim >= 2 :
+            valid_input = torch.flatten(valid.clone())
+        else:
+            valid_input = valid.clone()
+
+        valid_input = valid_input.unsqueeze(-1)
+
+        if wavelength.ndim >= 3:
+            wavelength = torch.flatten(wavelength, start_dim=0, end_dim = wavelength.ndim-2)
+
+        # input = torch.cat([(new_o.unsqueeze(0) if new_o.ndim == 1 else new_o)[..., :2], (dir.unsqueeze(0) if dir.ndim == 1 else dir)[..., :2], wavelength, (valid.unsqueeze(0) if valid.ndim == 0 else valid).unsqueeze(-1)], dim=-1)
+
+        input = torch.cat([new_o[..., :2], dir[..., :2], wavelength, valid_input], dim=-1)
+
+        # print("Input blackbox : ", input)
+
+        # print("Ray in trace o :", new_o, " d: ", dir)
+        # print("Input to proxy model: ", input)
+        output_ray = self.model(input, normalize_factor = self.normalize_factor) 
+        # new_o[..., :2] = self.normalize_factor*output_ray[..., :2]
+        new_o[..., :2] = output_ray[..., :2]
+
+        # print("Output from proxy model: ", output_ray)
+        
+        # print("Output ray: ", new_o[:5, :2] if new_o.ndim > 1 else None)
+
+        dir_z = torch.sqrt(1. - output_ray[...,2]**2 - output_ray[...,3]**2 + 1e-8)
+        self.new_d = torch.cat([output_ray[..., 2:4], dir_z.unsqueeze(-1)], dim=-1)
+
+        # print("new d: ", self.new_d[..., 2])
+        self.valid_d = (output_ray[..., -1] > 0.5).reshape(valid.shape)
+        
+        return valid, new_o
+    
+    def refract(self, ray):
+        """ Update ray directions based on the proxy model. Already calculated in ray-surface intersection.
+        """
+        
+        return self.valid_d, self.new_d
+    
+    def reverse(self):
+        if self.mode == "forward":
+            self.mode = "backward"
+        elif self.mode == "backward":
+            self.mode = "forward"
+
+        # self.z_in = -self.z_out
+        # self.z_out = -self.z_in
+        # self.z_in = - self.z_in
+        # self.z_out = - self.z_out
+
+        kwargs, normalize_factor, state = torch.load(self.model_path + self.mode + ".pt", map_location=self.device)
+
+        self.model = match_class(self.model_reverse)
+        self.model_class, self.model_reverse = self.model_reverse, self.model_class
+        self.model = self.model(**kwargs).to(self.device)
+
+        # state = torch.load("/home/lpaillet/Documents/Codes/DiffCassiSim/proxy_raytracing/good_model/zemax_log_test1_zemax_train_kowa_20260130_1543_new_backward_first.pt", map_location = self.device)
+
+        self.model.load_state_dict(state)
+        self.model.eval()
+
+        self.normalize_factor = normalize_factor
+
+    def g(self, x, y):
+        return torch.zeros_like(x)
+    
+    def dgd(self, x, y):
+        return torch.zeros_like(x), torch.zeros_like(x)
+
+    def h(self, z):
+        return -z
+
+    def dhd(self, z):
+        return -torch.ones_like(z)
+    
+    def surface(self, x, y):
+        return self.g(x, y)
+
+    def surface_with_offset_end(self, x, y):
+        return self.surface(x, y) + self.d + self.z_out + self.z_in
+
+    def surface_with_offset_start_plane(self, x, y):
+        return self.surface(x, y) + self.d + self.z_in
+    
+    def surface_with_offset_end_plane(self, x, y):
+        return self.surface(x, y) + self.d + self.z_out
+        
+        
+
+
 class Mirror(Surface):
     def __init__(self, r, d, is_square=False, device=torch.device('cpu')):
         """ Mirror surface. Will reflect rays back to the opposite direction.
@@ -2762,6 +3187,19 @@ class Mirror(Surface):
         valid_o = solution_found & self.is_valid(local[...,0:2])
         if active is not None:
             valid_o = active & valid_o
+
+        if hasattr(self, 'mask'):
+            if not torch.is_tensor(self.mask):
+                self.mask = torch.from_numpy(self.mask)
+
+            shape_r, shape_c = self.mask.shape
+            x_in_coor = (local[...,0] + self.r)/(2*self.r)*shape_r
+            y_in_coor = (local[...,1] + self.r)/(2*self.r)*shape_c
+
+            x_in_coor = torch.clip(x_in_coor, 0, shape_c-1).int()
+            y_in_coor = torch.clip(y_in_coor, 0, shape_r-1).int()
+            valid_o = valid_o & (self.mask[x_in_coor, y_in_coor] != 0.)
+
         return valid_o, local
     
     def refract(self, ray):

@@ -61,7 +61,7 @@ prism_setup = [{'type': 'XYPolynomial',
                         'is_square': True
                     }]
 
-print(prism_setup)
+#print(prism_setup)
 
 prism_materials = ['air', 'N-BK7', 'air']
 doublet_length = 11.5
@@ -168,6 +168,9 @@ if __name__ == '__main__':
                      d_back_F + optimized_lens_shift]
     list_r_last = [d_R_prism, d_R_prism, d_R_prism, d_R_prism]
 
+    print("Origin last surface: ", [x_center_second_surface_prism, 0., d_last_surface_distance])
+    
+
     list_film_size = [[650, 512] for i in range(4)]
     list_pixel_size = [10e-3]*4
     list_theta_y = [0., angle_prism_y, d_tilt_angle_final_y, d_tilt_angle_final_y]
@@ -179,15 +182,19 @@ if __name__ == '__main__':
 
     lens_group = HSSystem(list_systems_surfaces=[perfect_lens_setup, prism_setup, doublet_setup, parameters_break], list_systems_materials=[perfect_lens_materials, prism_materials, doublet_materials, parameters_break_materials],
                         list_d_sensor=list_d_sensor, list_r_last=list_r_last, list_film_size=list_film_size, list_pixel_size=list_pixel_size,
-                        list_theta_y=list_theta_y, list_theta_x=list_theta_x, list_theta_z=list_theta_z,
+                        list_theta_y=list_theta_y, list_theta_x=list_theta_x, list_theta_z=list_theta_z, 
                         list_origin=list_origin, list_shift=list_shift,
+                        #list_relative_origin = [None, [0., 0., d_F], [0., 0., 0.], [0., 0., 0.]],
                         wavelengths = system_wavelengths,
                         device=device, save_dir=None)
+    
+    old_pos = lens_group.central_positions_wavelengths(torch.tensor([520.]))
+    print("Old: ", old_pos[1]*1000)
 
     for s in lens_group.system[2].surfaces:
         print(s, s.d)
 
-    lens_group.export_system("system_single.yml")
+    #lens_group.export_system("system_single.yml")
     #lens_group.d_subsystems = torch.tensor([0, 0, 0])
     #lens_group.update_system()
     #lens_group.system = [lens_group.system[0]]
@@ -223,9 +230,9 @@ if __name__ == '__main__':
         texture = scipy.io.loadmat("/home/lpaillet/Documents/Codes/simca/datasets_reconstruction/mst_datasets/cave_1024_28_train/scene109.mat")['img_expand'][:512,:512].astype('float32')
 
         texture = torch.from_numpy(texture).float().to(device)
-        texture = texture[128:384, :256, :]
+        #texture = texture[128:384, :256, :]
 
-        mapping_cube = lens_group.get_mapping_scene_detector(wavelengths, shape_scene = [256, 256])
+        mapping_cube = lens_group.get_mapping_scene_detector(wavelengths, shape_scene = [512, 512])
         #mapping_cube = torch.load('mapping_cube_simple_single.pt', map_location='cpu')
         print(lens_group.central_positions_wavelengths(torch.linspace(450, 650, 28))[1])
 
