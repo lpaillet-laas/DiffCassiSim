@@ -1,5 +1,5 @@
 # DiffCassiSim: Differentiable Ray-Traced CASSI Simulator and Distortions Analysis 
-Code for paper _The Marginal Importance of Distortions and Alignment in CASSI systems_.
+Code for paper _The Marginal Importance of Known Distortions and Alignment in CASSI systems_.
 
 ## Description
 
@@ -105,3 +105,17 @@ python testing_wrong_reconstruction.py
 python testing_wrongmis_reconstruction.py
 ```
 The results will be saved in the ```results``` folder.
+
+To cite our work:
+```
+@ARTICLE{11189878,
+  author={Paillet, Léo and Rouxel, Antoine and Carfantan, Hervé and Lacroix, Simon and Monmayrant, Antoine},
+  journal={IEEE Transactions on Computational Imaging}, 
+  title={The Marginal Importance of Known Distortions and Alignment in CASSI Systems}, 
+  year={2025},
+  volume={11},
+  number={},
+  pages={1391-1403},
+  keywords={Optical distortion;Dispersion;Distortion;Image reconstruction;Hyperspectral imaging;Optical imaging;Apertures;Rendering (computer graphics);Reconstruction algorithms;Assembly;Compressive sensing;coded-aperture;hyper-spectral imaging;CASSI;optical design;ray-tracing},
+  doi={10.1109/TCI.2025.3617235}}
+```
