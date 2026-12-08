@@ -11,7 +11,7 @@ This code contains all the code and information needed to reproduce the results 
 
 ## Installation
 
-To install DiffCassiSim, follow the steps below:
+To install FROMAGE, follow the steps below:
 
 1. Clone the repository from Github:
 
