@@ -16,11 +16,11 @@ To install FROMAGE, follow the steps below:
 1. Clone the repository from Github:
 
 ```bash
-git clone https://github.com/lpaillet-laas/DiffCassiSim.git
-cd DiffCassiSim
+git clone https://github.com/lpaillet-laas/FROMAGE.git
+cd FROMAGE
 ```
 
-2. Create a dedicated Python environment using Miniconda. If you don't have Miniconda installed, you can find the instructions [here](https://docs.conda.io/projects/conda/en/latest/user-guide/install/linux.html).
+2. Create a dedicated Python environment using Miniforge. If you don't have Miniforge installed, you can find the instructions [here](https://conda-forge.org/download/).
 
 ```bash
 # Create a new Python environment using the environment file
@@ -32,9 +32,9 @@ conda activate diffcassisim
 
 ## Download datasets
 
-3. Download the standard datasets from this [link](https://partage.laas.fr/index.php/s/geUrFeV1tI32pCr), then unzip and paste the `mst_datasets` folder in the corresponding folder at `DiffCassiSim/processing_reconstruction/datasets_reconstruction/`:
+3. Download the standard datasets from this [link](https://partage.laas.fr/index.php/s/geUrFeV1tI32pCr), then unzip and paste the `mst_datasets` folder in the corresponding folder at `FROMAGE/processing_reconstruction/datasets_reconstruction/`:
 ```bash
-|--DiffCassiSim
+|--FROMAGE
     |--processing_reconstruction
     	|--datasets_reconstruction
     	    |--mst_datasets
