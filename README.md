@@ -16,10 +16,12 @@ The branch contains all the code and information needed to reproduce the results
 
 ## Description
 
-The simulator FROMAGE uses https://github.com/lpaillet-laas/DiffOptics (dO) as a framework for differentiable ray-tracing. We adapted it to hyperspectral systems and systems without rotational symmetry or with an axial break.
-There are many parametrized surfaces, as well as blackboxes for unknown architectures or unusual optical elements.
-The simulator is also interoperable with processing algorithms, allowing gradient flow to optimize parameters of the optical system.
-A GUI is provided to get started with system creation.
+The simulator FROMAGE uses https://github.com/lpaillet-laas/DiffOptics (dO) as a framework for differentiable ray-tracing.
+- FROMAGE is mainly made to simulate systems without rotational symmetry or with an axial break (for instance hyperspectral systems), but can be used with simpler systems too.
+- There are many parametrized surfaces, as well as blackboxes for unknown architectures or unusual optical elements.
+- The simulator is also interoperable with processing algorithms, allowing gradient flow to optimize parameters of the optical system.
+- Methods are already builtin for basic operations like tracing rays with the setup, spot diagram, rendering, ...
+- A GUI is provided to get started with system creation.
 
 
 ## Installation
