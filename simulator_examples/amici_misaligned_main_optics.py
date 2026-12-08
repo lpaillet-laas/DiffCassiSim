@@ -160,15 +160,27 @@ if __name__ == '__main__':
                         wavelengths = system_wavelengths,
                         device=device, save_dir=None)
 
-    lens_group.export_system("system_amicimis.yml")
+    #lens_group.export_system("system_amicimis.yml")
     #lens_group.d_subsystems = torch.tensor([0, 0, 0])
     #lens_group.update_system()
     #lens_group.system = [lens_group.system[0]]
     #lens_group.size_system = 1
 
     print(lens_group.central_positions_wavelengths(torch.tensor([520.])))
+    print("Old: ", lens_group.central_positions_wavelengths(wavelengths = torch.tensor([520.]).float().to(device)))
 
     lens_group.plot_setup2D()
+
+    pl = lens_group.plot_setup3D(with_sensor = False, show = False)
+
+    list_source_pos = [torch.tensor([0., 0.])]
+    N = 2
+    wavelengths = torch.tensor([450.])
+    colors = 'rgb'
+    max_angle = 0.05*180/np.pi
+
+    pl = lens_group.compare_wavelength_trace_3D(N, list_source_pos, max_angle, wavelengths, linewidth = 1, plotter = pl, colors = colors, show = True)
+
 
     if usecase in ['psf', 'spot']:   
         lens_group.system[0].d_sensor = d_back_F + d_length + 0.5  # For plotting purposes
