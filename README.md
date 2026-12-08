@@ -1,5 +1,11 @@
-# DiffCassiSim: Differentiable Ray-Traced CASSI Simulator and Distortions Analysis 
-Code for paper _The Marginal Importance of Distortions and Alignment in CASSI systems_.
+# FROMAGE : Fast Ray-tracing-renderer for Optimization of Modern Architectures with Gradient Evaluation
+Code for FROMAGE, the simulator introduced in the paper _The Marginal Importance of Known Distortions and Alignment in CASSI systems_.
+The main branch contains the simulator and its subsequent updates.
+The codes to reproduce the content of the paper, as well as the reconstruction networks, are in the branch 'TCI'.
+To access it :
+```
+git checkout TCI
+```
 
 ## Description
 
@@ -11,97 +17,72 @@ This code contains all the code and information needed to reproduce the results 
 
 ## Installation
 
-To install DiffCassiSim, follow the steps below:
+To install FROMAGE, follow the steps below:
 
 1. Clone the repository from Github:
 
 ```bash
-git clone https://github.com/lpaillet-laas/DiffCassiSim.git
-cd DiffCassiSim
+git clone https://github.com/lpaillet-laas/FROMAGE.git
+cd FROMAGE
 ```
 
-2. Create a dedicated Python environment using Miniconda. If you don't have Miniconda installed, you can find the instructions [here](https://docs.conda.io/projects/conda/en/latest/user-guide/install/linux.html).
+2. Create a dedicated Python environment using Miniforge. If you don't have Miniforge installed, you can find the instructions [here](https://conda-forge.org/download/).
 
 ```bash
 # Create a new Python environment using the environment file
 conda env create -f environment.yml
 
 # Activate the environment
-conda activate diffcassisim
+conda activate fromage-env
 ```
 
-## Download datasets
-
-3. Download the standard datasets from this [link](https://partage.laas.fr/index.php/s/geUrFeV1tI32pCr), then unzip and paste the `mst_datasets` folder in the corresponding folder at `DiffCassiSim/processing_reconstruction/datasets_reconstruction/`:
-```bash
-|--DiffCassiSim
-    |--processing_reconstruction
-    	|--datasets_reconstruction
-    	    |--mst_datasets
-            	|--cave_1024_28_test
-                    |--scene2.mat
-                    ：  
-                    |--scene191.mat
-            	|--cave_1024_28_train
-                    |--scene1.mat
-                    ：  
-                    |--scene205.mat
-                |--TSA_simu_data
-                    |--scene01.mat
-                    ：
-                    |--scene10.mat                    
+### To use the GUI
+```
+pip install pyside6==6.10.3
+pip install pyvistaqt==0.11.3
 ```
 
-These datasets belong to https://github.com/mengziyi64/TSA-Net.
-
-## CASSI Simulator
-
-The main file containing all the methods and ways to modelize and use a CASSI simulated system are found under the `CASSI_class.py` file.
-
-You can find several examples on how to use it within the `simulator_examples` folder, as well as code to regenerate the figures from the article in `simulator_examples/reproduce_figures.py`.
-
-## Train the networks from scratch
-
-If you wish to train the reconstruction networks :
-1. Open the processing_reconstruction folder:
-```bash
-cd processing_reconstruction
+### To use the reconstruction networks of TCI branch
+```
+pip install einops==0.7.0
+pip install tensorboard==2.16.2
+pip install fvcore=0.1.5
 ```
 
-2. For the main results: run the `training_reconstruction.py` script:
-```bash
-python training_simca_reconstruction.py
+## Getting started with FROMAGE
+
+The main file containing all the methods and ways to modelize and use a simulated spectral system are found under the `FROMAGE.py` file.
+Several tutorials are provided to present several usecases.
+`tutorial_object_types.ipynb` shows the surfaces modelized by the simulator and how to create a system as well as basic uses.
+`tutorial_sdcassi_simple.ipynb` shows usecases of a full SD-CASSI system with a basic prism.
+`tutorial_sdcassi_amici.ipynb` shows usecases of a full SD-CASSI system with a double-Amici prism.
+`tutorial_ddcassi_perfect.ipynb` shows usecases of a DD-CASSI system with double-Amici prisms.
+`tutorial_ddcassi_proxy.ipynb` shows usecases of a DD-CASSI system with double-Amici prisms and blackboxes used for the lenses.
+
+You can find several other examples on how to use FROMAGE within the `simulator_examples` folder, for instance an optimization routine for the parameters of an Amici prism is depicted in `simulator_examples/system_ice_oeh_sd_optimize_prism.py`.
+
+## GUI
+
+FROMAGE is provided with a GUI to help with system creation and Rays Trace / Spot Diagram / Render. To use it you need to install pyside6 and pyvistaqt.
 ```
-Note: You can choose the system and algorithm you want to use, as well as other parameters (number of rays, oversampling factor, number of epoch) in this file.
-
-The checkpoints will be saved in the ```checkpoints``` folder.
-
-3. For the ablation study: run the `training_simple_reconstruction.py` for the mapping ablation and either `training_wrong_reconstruction.py` or `training_wrongmis_reconstruction.py` for the rendering ablation
-```bash
-python training_simple_reconstruction.py
-python training_wrong_reconstruction.py
-python training_wrongmis_reconstruction.py
+pip install pyside6==6.10.3
+pip install pyvistaqt==0.11.3
 ```
-The checkpoints will be saved in the ```checkpoints``` folder.
-
-## Testing the networks
-
-To test the networks:
-
-1. Change the value of the following variables with the path of the checkpoints you want to use:
-```bash
-testing_reconstruction.py > reconstruction_checkpoint
-testing_simple_reconstruction.py > reconstruction_checkpoint
-testing_wrong_reconstruction.py > reconstruction_checkpoint
-testing_wrongmis_reconstruction.py > reconstruction_checkpoint
+Then you can launch the GUI with :
 ```
-```reconstruction_checkpoint``` is the path to the checkpoint generated in the ```checkpoints``` folder.
-
-1. Run the test scripts:
-```bash
-python testing_reconstruction.py
-python testing_simple_reconstruction.py
-python testing_wrong_reconstruction.py
-python testing_wrongmis_reconstruction.py
+python main_gui.py
 ```
-The results will be saved in the ```results``` folder.
+
+To cite our work:
+```
+@ARTICLE{11189878,
+  author={Paillet, Léo and Rouxel, Antoine and Carfantan, Hervé and Lacroix, Simon and Monmayrant, Antoine},
+  journal={IEEE Transactions on Computational Imaging}, 
+  title={The Marginal Importance of Known Distortions and Alignment in CASSI Systems}, 
+  year={2025},
+  volume={11},
+  number={},
+  pages={1391-1403},
+  keywords={Optical distortion;Dispersion;Distortion;Image reconstruction;Hyperspectral imaging;Optical imaging;Apertures;Rendering (computer graphics);Reconstruction algorithms;Assembly;Compressive sensing;coded-aperture;hyper-spectral imaging;CASSI;optical design;ray-tracing},
+  doi={10.1109/TCI.2025.3617235}}
+```
