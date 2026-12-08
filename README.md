@@ -7,13 +7,20 @@ To access it :
 git checkout TCI
 ```
 
-## Description
-
-This code contains all the code and information needed to reproduce the results presented in our paper _The Marginal Importance of Distortions and Alignment in CASSI systems_:
-- Our [fork](https://github.com/lpaillet-laas/DiffOptics) of dO, a differentiable ray-tracing framework specifically adapted for coded hypserspectral acquisition rendering
+### Description of the branch TCI
+The branch contains all the code and information needed to reproduce the results presented in our paper _The Marginal Importance of Distortions and Alignment in CASSI systems_:
+- Our [fork](https://github.com/lpaillet-laas/DiffOptics) of dO, a differentiable ray-tracing framework specifically adapted for coded hyperspectral acquisition rendering
 - The four CASSI configurations used in the paper, described as .yml files
 - The reconstruction networks (DGSMP, MST, DAUHST, PADUT, RDLUF) adapted to our image sizes and systems' dispersion
 - Training and testing scripts as well as datasets to smoothly run the networks and reconstruct coded images
+
+## Description
+
+The simulator FROMAGE uses https://github.com/lpaillet-laas/DiffOptics (dO) as a framework for differentiable ray-tracing. We adapted it to hyperspectral systems and systems without rotational symmetry or with an axial break.
+There are many parametrized surfaces, as well as blackboxes for unknown architectures or unusual optical elements.
+The simulator is also interoperable with processing algorithms, allowing gradient flow to optimize parameters of the optical system.
+A GUI is provided to get started with system creation.
+
 
 ## Installation
 
