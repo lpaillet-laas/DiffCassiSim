@@ -14,7 +14,7 @@ import datetime
 import yaml
 
 import cProfile
-from CASSI_class import *
+from FROMAGE import *
 from matplotlib import cm
 
 from opticalglass.glassfactory import get_glass_catalog

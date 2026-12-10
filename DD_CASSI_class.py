@@ -1,4 +1,4 @@
-from CASSI_class import HSSystem
+from FROMAGE import HSSystem
 import diffoptics as do
 import matplotlib.pyplot as plt
 import numpy as np

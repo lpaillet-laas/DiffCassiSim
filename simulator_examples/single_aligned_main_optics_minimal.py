@@ -16,7 +16,7 @@ import sys
 sys.path.append("../")
 import diffoptics as do
 
-from CASSI_class import *
+from FROMAGE import *
 
 from utils import make_prism
 

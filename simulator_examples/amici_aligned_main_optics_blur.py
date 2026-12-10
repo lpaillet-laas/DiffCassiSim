@@ -13,7 +13,7 @@ import time
 import yaml
 
 import cProfile
-from CASSI_class import *
+from FROMAGE import *
 from matplotlib import cm
 
 # initialize a lens

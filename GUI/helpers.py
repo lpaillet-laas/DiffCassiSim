@@ -22,7 +22,7 @@ from PySide6.QtCore import QSize
 
 root_dir = Path(__file__).resolve().parent.parent
 sys.path.append(str(root_dir))
-from CASSI_class import HSSystem
+from FROMAGE import HSSystem
 
 # ==========================================
 # PATHS & DEFAULTS
